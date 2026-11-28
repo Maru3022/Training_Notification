@@ -62,8 +62,10 @@ public class NotificationLog {
     private String step;
 
     public enum NotificationStatus {
+        PENDING,
         SENT,
         FAILED,
+        UNKNOWN,
         CANCELLED
     }
 }
