@@ -10,13 +10,14 @@ import com.example.training_notification.service.impl.EmailNotificationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -30,6 +31,8 @@ public class SagaNotificationCommandListener {
     private final NotificationLogRepository notificationLogRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
+    private final SagaCommandInbox commandInbox;
+    private final NotificationDeliveryStateService deliveryStateService;
 
     @KafkaListener(
             topics = "saga-notification-command",
@@ -40,6 +43,11 @@ public class SagaNotificationCommandListener {
     public void onCommand(SagaCommandEvent event) {
         log.info("Received saga-notification-command: sagaId={}, status={}",
                 event.getSagaId(), event.getStatus());
+        SagaCommandInbox.Claim claim = commandInbox.claim(event, STEP);
+        if (claim.duplicate()) {
+            persistResponse(event.getSagaId(), claim.responsePayload());
+            return;
+        }
 
         if ("ROLLBACK".equals(event.getStatus())) {
             handleRollback(event);
@@ -50,7 +58,8 @@ public class SagaNotificationCommandListener {
             return;
         }
 
-        if (notificationLogRepository.existsBySagaIdAndStep(event.getSagaId(), STEP)) {
+        if (!claim.temporal()
+                && notificationLogRepository.existsBySagaIdAndStep(event.getSagaId(), STEP)) {
             log.info("Notification for saga {} already processed, replying SUCCESS", event.getSagaId());
             publishResponse(event, "SUCCESS", null);
             return;
@@ -58,7 +67,8 @@ public class SagaNotificationCommandListener {
 
         Map<String, Object> data = event.getData();
         String email = data != null ? String.valueOf(data.get("email")) : null;
-        String username = data != null ? String.valueOf(data.get("username")) : "пользователь";
+        String username = data != null && data.get("username") != null
+                ? String.valueOf(data.get("username")) : "пользователь";
         String userId = data != null ? String.valueOf(data.get("userId")) : null;
 
         if (email == null || email.isBlank() || "null".equals(email)
@@ -68,45 +78,87 @@ public class SagaNotificationCommandListener {
             return;
         }
 
+        UUID userUuid;
+        try {
+            userUuid = UUID.fromString(userId);
+        } catch (IllegalArgumentException e) {
+            publishResponse(event, "FAILED", Map.of("reason", "userId is not a valid UUID"));
+            return;
+        }
+
+        String operationId = event.getCommandId() != null ? event.getCommandId() : event.getEventId();
+        if (operationId == null || operationId.isBlank()) {
+            publishResponse(event, "FAILED", Map.of("reason", "stable notification operation ID is missing"));
+            return;
+        }
+
         NotificationRequest request = new NotificationRequest(
                 email,
                 "Добро пожаловать, " + username + "! Ваш аккаунт создан.",
                 NotificationType.EMAIL
         );
 
-        boolean sent = emailNotificationService.sendSync(request);
-
         NotificationLog logEntry = new NotificationLog();
-        logEntry.setUserId(UUID.fromString(userId));
+        logEntry.setCorrelationId(operationId);
+        logEntry.setUserId(userUuid);
+        logEntry.setEmail(email);
+        logEntry.setType(NotificationType.EMAIL);
+        logEntry.setStatus(NotificationLog.NotificationStatus.PENDING);
         logEntry.setMessage(request.message());
-        logEntry.setSentAt(LocalDateTime.now());
         logEntry.setSagaId(event.getSagaId());
         logEntry.setStep(STEP);
-        notificationLogRepository.save(logEntry);
+        try {
+            deliveryStateService.reserve(logEntry);
+        } catch (DataIntegrityViolationException e) {
+            Optional<NotificationLog> existing =
+                    deliveryStateService.findByCorrelationId(logEntry.getCorrelationId());
+            if (existing.isEmpty()) {
+                throw e;
+            }
+            publishExistingOutcome(event, existing.get());
+            return;
+        }
 
+        boolean sent = emailNotificationService.sendSync(request);
         if (sent) {
+            deliveryStateService.recordOutcome(
+                    logEntry.getCorrelationId(), NotificationLog.NotificationStatus.SENT, null);
             publishResponse(event, "SUCCESS", null);
         } else {
-            publishResponse(event, "FAILED", Map.of("reason", "SMTP send failed"));
+            String reason = "SMTP outcome is unknown; automatic retry was not attempted";
+            deliveryStateService.recordOutcome(
+                    logEntry.getCorrelationId(), NotificationLog.NotificationStatus.UNKNOWN, reason);
+            publishResponse(event, "FAILED", Map.of(
+                    "deliveryStatus", NotificationLog.NotificationStatus.UNKNOWN.name(),
+                    "reason", reason));
         }
     }
 
-    private void handleRollback(SagaCommandEvent event) {
-        Map<String, Object> data = event.getData();
-        String email = data != null ? String.valueOf(data.get("email")) : null;
-        if (email != null && !email.isBlank() && !"null".equals(email)) {
-            NotificationRequest cancelRequest = new NotificationRequest(
-                    email,
-                    "Регистрация не завершена. Попробуйте зарегистрироваться позже.",
-                    NotificationType.EMAIL
-            );
-            emailNotificationService.sendSync(cancelRequest);
+    private void publishExistingOutcome(SagaCommandEvent event, NotificationLog notification) {
+        if (notification.getStatus() == NotificationLog.NotificationStatus.SENT) {
+            publishResponse(event, "SUCCESS", null);
+            return;
         }
-        publishResponse(event, "ROLLBACK_DONE", null);
+        publishResponse(event, "FAILED", Map.of(
+                "deliveryStatus", notification.getStatus() != null
+                        ? notification.getStatus().name() : NotificationLog.NotificationStatus.UNKNOWN.name(),
+                "reason", "An earlier delivery attempt exists; it was not sent again"));
+    }
+
+    private void handleRollback(SagaCommandEvent event) {
+        publishResponse(event, "FAILED", Map.of(
+                "reason", "Email delivery is an external side effect and cannot be reversed by saga compensation"),
+                "NON_COMPENSATABLE");
     }
 
     private void publishResponse(SagaCommandEvent command, String status,
                                  Map<String, Object> extraData) {
+        publishResponse(command, status, extraData,
+                "FAILED".equals(status) ? "COMMAND_REJECTED" : null);
+    }
+
+    private void publishResponse(SagaCommandEvent command, String status,
+                                 Map<String, Object> extraData, String errorCode) {
         try {
             Map<String, Object> data = extraData != null ? new HashMap<>(extraData) : null;
 
@@ -116,14 +168,26 @@ public class SagaNotificationCommandListener {
             response.setStep(STEP);
             response.setStatus(status);
             response.setData(data);
+            response.setCommandId(command.getCommandId());
+            response.setOperation(command.getOperation());
+            response.setEventVersion(command.getEventVersion());
+            response.setErrorCode(errorCode);
 
-            OutboxEvent outboxEvent = new OutboxEvent();
-            outboxEvent.setTopic("saga-notification-response");
-            outboxEvent.setKey(command.getSagaId());
-            outboxEvent.setPayload(objectMapper.writeValueAsString(response));
-            outboxEventRepository.save(outboxEvent);
+            String payload = objectMapper.writeValueAsString(response);
+            persistResponse(command.getSagaId(), payload);
+            if (command.getCommandId() != null) {
+                commandInbox.complete(command.getCommandId(), payload);
+            }
         } catch (Exception e) {
-            log.error("Failed to publish saga-notification-response: {}", e.getMessage(), e);
+            throw new IllegalStateException("Failed to persist saga-notification-response", e);
         }
+    }
+
+    private void persistResponse(String sagaId, String payload) {
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setTopic("saga-notification-response");
+        outboxEvent.setKey(sagaId);
+        outboxEvent.setPayload(payload);
+        outboxEventRepository.save(outboxEvent);
     }
 }
