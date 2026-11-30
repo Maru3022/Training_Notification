@@ -3,6 +3,8 @@ package com.example.training_notification.service.impl;
 import com.example.training_notification.dto.NotificationRequest;
 import com.example.training_notification.dto.NotificationType;
 import com.example.training_notification.service.interfaces.NotificationSender;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,7 +27,9 @@ public class TelegramNotificationService implements NotificationSender {
         sendTelegramMessage(request.recipient(), request.message());
     }
 
-    public void sendTelegramMessage(String target, String text){
+    @CircuitBreaker(name = "telegram", fallbackMethod = "sendFallback")
+    @Retry(name = "telegram")
+    public void sendTelegramMessage(String target, String text) {
         String url = UriComponentsBuilder
                 .fromUriString("https://api.telegram.org/bot" + botToken + "/sendMessage")
                 .queryParam("chat_id", target)
@@ -38,7 +42,12 @@ public class TelegramNotificationService implements NotificationSender {
             log.info("[SUCCESS] Telegram notification sent to: {}", target);
         } catch (Exception e) {
             log.error("[ERROR] Failed to send Telegram notification to {}: {}", target, e.getMessage());
+            throw e;
         }
+    }
+
+    public void sendFallback(String target, String text, Exception e) {
+        log.error("[FALLBACK] Telegram notification failed for {}: {}", target, e.getMessage());
     }
 
     @Override
