@@ -1,7 +1,7 @@
 package com.example.training_notification.listener;
 
 import com.example.training_notification.dto.TrainingDTO;
-import com.example.training_notification.service.impl.TelegramNotificationService;
+import com.example.training_notification.service.impl.TelegramMessageSender;
 import com.example.training_notification.service.scheduler.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +16,7 @@ import java.util.Optional;
 public class TrainingListener {
 
     private final NotificationService notificationService;
-    private final Optional<TelegramNotificationService> telegramService;
+    private final Optional<TelegramMessageSender> telegramSender;
 
     @KafkaListener(
             topics = "training-events",
@@ -29,17 +29,17 @@ public class TrainingListener {
         notificationService.processAndSendNotification(trainingDTO);
         String destination = trainingDTO.telegramTag();
 
-        if (destination != null && !destination.isEmpty() && telegramService.isPresent()) {
-            String messageText = String.format(
-                    "Training update for %s%n%nTraining: %s%nTime: %s%nStatus: %s",
-                    destination,
-                    trainingDTO.training_name(),
-                    trainingDTO.data(),
-                    trainingDTO.status()
-            );
+            if (destination != null && !destination.isEmpty() && telegramSender.isPresent()) {
+                String messageText = String.format(
+                        "Training update for %s%n%nTraining: %s%nTime: %s%nStatus: %s",
+                        destination,
+                        trainingDTO.training_name(),
+                        trainingDTO.data(),
+                        trainingDTO.status()
+                );
 
-            telegramService.get().sendTelegramMessage(destination, messageText);
-        } else if (destination != null && !destination.isEmpty()) {
+                telegramSender.get().send(destination, messageText);
+            } else if (destination != null && !destination.isEmpty()) {
             log.debug("Skipping Telegram delivery: telegram.enabled=false or token is not configured");
         } else {
             log.warn("Skipping Telegram delivery: telegramTag is null or empty for user {}", trainingDTO.userId());
