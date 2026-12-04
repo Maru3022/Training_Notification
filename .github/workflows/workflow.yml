@@ -14,6 +14,20 @@ env:
   JAVA_VERSION: '17'
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/training-notification
 jobs:
+  secret-scan:
+    name: Gitleaks history scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Scan complete Git history
+        run: docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:v8.30.0 git --redact=100 --exit-code=1 /repo
+
   ci:
     name: CI
     runs-on: ubuntu-latest
@@ -130,4 +144,3 @@ jobs:
           digest="$(printf '%s\n' "$push_output" | awk '/digest: sha256:/ {print $2}' | tail -1)"
           test -n "$digest"
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
-
