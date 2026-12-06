@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.time.LocalDateTime;
 
 @Service
@@ -34,6 +36,11 @@ public class EmailNotificationService implements NotificationSender {
     }
 
     public boolean sendSync(NotificationRequest request) {
+        return sendDetailed(request).delivered();
+    }
+
+    public EmailDeliveryResult sendDetailed(NotificationRequest request) {
+        boolean sendStarted = false;
         try {
             log.debug("Sending email notification");
 
@@ -51,13 +58,67 @@ public class EmailNotificationService implements NotificationSender {
 
             String htmlContent = templateEngine.process("training-notification", context);
             helper.setText(htmlContent, true);
+            sendStarted = true;
             mailSender.send(mimeMessage);
 
             log.info("Email notification sent");
-            return true;
+            return EmailDeliveryResult.success();
         } catch (Exception e) {
             log.error("Email notification failed: {}", e.getClass().getSimpleName());
-            return false;
+            return EmailDeliveryResult.failed(classify(e, sendStarted),
+                    e.getClass().getSimpleName() + ": " + safeMessage(e));
+        }
+    }
+
+    private EmailErrorKind classify(Exception e, boolean sendStarted) {
+        if (hasPermanentFailure(e)) {
+            return EmailErrorKind.PERMANENT;
+        }
+        if (sendStarted && hasDefinitelyPreSendConnectionFailure(e)) {
+            return EmailErrorKind.TEMPORARY;
+        }
+        return sendStarted ? EmailErrorKind.INDETERMINATE : EmailErrorKind.PERMANENT;
+    }
+
+    private boolean hasPermanentFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            String name = cause.getClass().getName().toLowerCase(java.util.Locale.ROOT);
+            String message = cause.getMessage() == null ? "" : cause.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (name.contains("address") || name.contains("invalidaddress")
+                    || name.contains("mailauthentication") || message.contains("invalid recipient")
+                    || message.contains("does not exist") || message.contains("user unknown")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasDefinitelyPreSendConnectionFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            String name = cause.getClass().getName().toLowerCase(java.util.Locale.ROOT);
+            String message = cause.getMessage() == null ? "" : cause.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (cause instanceof ConnectException || cause instanceof UnknownHostException
+                    || name.contains("mailconnectexception") || message.contains("connection refused")
+                    || message.contains("unknown host") || message.contains("could not connect")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String safeMessage(Exception e) {
+        String message = e.getMessage() == null ? "external mail delivery failed" : e.getMessage();
+        return message.length() <= 1000 ? message : message.substring(0, 1000);
+    }
+
+    public enum EmailErrorKind { TEMPORARY, PERMANENT, INDETERMINATE }
+
+    public record EmailDeliveryResult(boolean delivered, EmailErrorKind kind, String reason) {
+        public static EmailDeliveryResult success() {
+            return new EmailDeliveryResult(true, null, null);
+        }
+        public static EmailDeliveryResult failed(EmailErrorKind kind, String reason) {
+            return new EmailDeliveryResult(false, kind, reason);
         }
     }
 

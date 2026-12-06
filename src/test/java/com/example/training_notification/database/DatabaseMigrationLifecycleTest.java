@@ -45,8 +45,8 @@ class DatabaseMigrationLifecycleTest {
             Flyway flyway = context.getBean(Flyway.class);
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(flyway));
-            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
+            assertEquals(List.of("1", "2", "3", "4", "5"), appliedVersions(flyway));
+            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true", "5:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(4, countApplicationTables(jdbc, schema));
             assertEquals(4, countPrimaryKeys(jdbc, schema));
@@ -59,6 +59,14 @@ class DatabaseMigrationLifecycleTest {
             assertEquals("NO", columnValue(jdbc, schema, "saga_command_inbox", "operation", "is_nullable"));
             assertEquals("64", columnValue(jdbc, schema, "saga_command_inbox",
                     "request_hash", "character_maximum_length"));
+            assertEquals("0", columnValue(jdbc, schema, "notification_logs",
+                    "attempt_count", "column_default").replaceAll("\\D", ""));
+            assertEquals("32", columnValue(jdbc, schema, "notification_logs",
+                    "error_kind", "character_maximum_length"));
+            assertEquals("timestamp without time zone", columnValue(jdbc, schema, "notification_logs",
+                    "next_attempt_at", "data_type"));
+            assertEquals(1, countIndex(jdbc, schema, "idx_notification_delivery_recovery"));
+            assertEquals(1, countIndex(jdbc, schema, "idx_notification_processing_recovery"));
             assertThrows(DataAccessException.class, () -> jdbc.update("""
                     INSERT INTO saga_command_inbox (command_id, request_hash, operation)
                     VALUES ('invalid-operation', ?, 'INVALID')
@@ -75,14 +83,14 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext first = startApplication(schema)) {
             JdbcTemplate jdbc = first.getBean(JdbcTemplate.class);
             checksums = migrationChecksums(jdbc, schema);
-            assertEquals(4, checksums.size());
+            assertEquals(5, checksums.size());
         }
 
         try (ConfigurableApplicationContext second = startApplication(schema)) {
             JdbcTemplate jdbc = second.getBean(JdbcTemplate.class);
-            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(second.getBean(Flyway.class)));
+            assertEquals(List.of("1", "2", "3", "4", "5"), appliedVersions(second.getBean(Flyway.class)));
             assertEquals(checksums, migrationChecksums(jdbc, schema));
-            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
+            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true", "5:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(4, countApplicationTables(jdbc, schema));
         }
@@ -98,8 +106,8 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext context = startApplication(schema)) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(context.getBean(Flyway.class)));
-            assertEquals(List.of("1:BASELINE:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
+            assertEquals(List.of("1", "2", "3", "4", "5"), appliedVersions(context.getBean(Flyway.class)));
+            assertEquals(List.of("1:BASELINE:true", "2:SQL:true", "3:SQL:true", "4:SQL:true", "5:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(1, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM notification_logs WHERE correlation_id = 'legacy-v1'",
@@ -121,8 +129,8 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext context = startApplication(schema)) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("2", "3", "4"), appliedVersions(context.getBean(Flyway.class)));
-            assertEquals(List.of("2:BASELINE:true", "3:SQL:true", "4:SQL:true"),
+            assertEquals(List.of("2", "3", "4", "5"), appliedVersions(context.getBean(Flyway.class)));
+            assertEquals(List.of("2:BASELINE:true", "3:SQL:true", "4:SQL:true", "5:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(1, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM saga_command_inbox WHERE command_id = 'legacy-command'",
@@ -168,7 +176,7 @@ class DatabaseMigrationLifecycleTest {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
             assertEquals(4, countApplicationTables(jdbc, schema));
-            assertEquals(List.of("1", "2", "3", "4"),
+            assertEquals(List.of("1", "2", "3", "4", "5"),
                     appliedVersions(context.getBean(Flyway.class)));
         }
     }
