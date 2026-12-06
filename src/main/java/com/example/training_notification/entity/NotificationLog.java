@@ -35,21 +35,21 @@ public class NotificationLog {
     @Column(name = "user_id")
     private UUID userId;
 
-    @Column(name = "email")
+    @Column(name = "email", length = 512)
     private String email;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "type")
+    @Column(name = "type", length = 50)
     private com.example.training_notification.dto.NotificationType type;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status")
+    @Column(name = "status", length = 50)
     private NotificationStatus status;
 
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
 
-    @Column(name = "error_message", length = 2000)
+    @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
     @Column(name = "message", length = 1000)
