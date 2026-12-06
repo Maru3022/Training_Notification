@@ -1,6 +1,7 @@
 package com.example.training_notification.database;
 
 import com.example.training_notification.TrainingNotificationApplication;
+import com.example.training_notification.database.LegacySchemaBaseline;
 import org.flywaydb.core.Flyway;
 import org.springframework.dao.DataAccessException;
 import org.junit.jupiter.api.Test;
@@ -44,8 +45,8 @@ class DatabaseMigrationLifecycleTest {
             Flyway flyway = context.getBean(Flyway.class);
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("1", "2", "3"), appliedVersions(flyway));
-            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true"),
+            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(flyway));
+            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(4, countApplicationTables(jdbc, schema));
             assertEquals(4, countPrimaryKeys(jdbc, schema));
@@ -74,14 +75,14 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext first = startApplication(schema)) {
             JdbcTemplate jdbc = first.getBean(JdbcTemplate.class);
             checksums = migrationChecksums(jdbc, schema);
-            assertEquals(3, checksums.size());
+            assertEquals(4, checksums.size());
         }
 
         try (ConfigurableApplicationContext second = startApplication(schema)) {
             JdbcTemplate jdbc = second.getBean(JdbcTemplate.class);
-            assertEquals(List.of("1", "2", "3"), appliedVersions(second.getBean(Flyway.class)));
+            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(second.getBean(Flyway.class)));
             assertEquals(checksums, migrationChecksums(jdbc, schema));
-            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true"),
+            assertEquals(List.of("1:SQL:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(4, countApplicationTables(jdbc, schema));
         }
@@ -89,7 +90,7 @@ class DatabaseMigrationLifecycleTest {
 
     @Test
     @Timeout(90)
-    void verifiedLegacySchemaBaselinedAtV1RunsV2AndV3() throws Exception {
+    void validatedLegacySchemaBaselinedAtV1RunsRemainingMigrations() throws Exception {
         String schema = createSchema();
         createLegacyTables(schema, false);
         baseline(schema, "1");
@@ -97,8 +98,8 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext context = startApplication(schema)) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("1", "2", "3"), appliedVersions(context.getBean(Flyway.class)));
-            assertEquals(List.of("1:BASELINE:true", "2:SQL:true", "3:SQL:true"),
+            assertEquals(List.of("1", "2", "3", "4"), appliedVersions(context.getBean(Flyway.class)));
+            assertEquals(List.of("1:BASELINE:true", "2:SQL:true", "3:SQL:true", "4:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(1, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM notification_logs WHERE correlation_id = 'legacy-v1'",
@@ -120,8 +121,8 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext context = startApplication(schema)) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("2", "3"), appliedVersions(context.getBean(Flyway.class)));
-            assertEquals(List.of("2:BASELINE:true", "3:SQL:true"),
+            assertEquals(List.of("2", "3", "4"), appliedVersions(context.getBean(Flyway.class)));
+            assertEquals(List.of("2:BASELINE:true", "3:SQL:true", "4:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(1, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM saga_command_inbox WHERE command_id = 'legacy-command'",
@@ -129,6 +130,74 @@ class DatabaseMigrationLifecycleTest {
             assertEquals(1, countConstraint(jdbc, schema, "saga_command_inbox", "c"));
             assertEquals("CURRENT_TIMESTAMP", columnValue(jdbc, schema, "saga_command_inbox",
                     "created_at", "column_default").toUpperCase());
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void validatedLegacyInboxWithV2CharHashPreservesCanonicalHash() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, true);
+        executeSql(schema, """
+                ALTER TABLE saga_command_inbox
+                ALTER COLUMN request_hash TYPE CHAR(64)
+                """);
+        baseline(schema, "2");
+
+        try (ConfigurableApplicationContext context = startApplication(schema)) {
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+
+            assertEquals("a".repeat(64), jdbc.queryForObject(
+                    "SELECT request_hash FROM saga_command_inbox WHERE command_id = 'legacy-command'",
+                    String.class));
+            assertEquals("character", columnValue(jdbc, schema, "saga_command_inbox",
+                    "request_hash", "data_type"));
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void validatedLegacySchemaWithoutUsersOrOutboxCreatesThemThroughFlyway() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "DROP TABLE outbox");
+        executeSql(schema, "DROP TABLE users");
+        baseline(schema, "1");
+
+        try (ConfigurableApplicationContext context = startApplication(schema)) {
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+
+            assertEquals(4, countApplicationTables(jdbc, schema));
+            assertEquals(List.of("1", "2", "3", "4"),
+                    appliedVersions(context.getBean(Flyway.class)));
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void validatedOperationCheckDoesNotDependOnItsConstraintName() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, true);
+        executeSql(schema, """
+                ALTER TABLE saga_command_inbox
+                ADD CONSTRAINT legacy_operation_guard
+                CHECK (operation IN ('EXECUTE', 'COMPENSATE'))
+                """);
+        baseline(schema, "2");
+
+        try (ConfigurableApplicationContext context = startApplication(schema)) {
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+
+            assertEquals(1, countConstraint(jdbc, schema, "saga_command_inbox", "c"));
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM pg_constraint constraint_row
+                    JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
+                    JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+                    WHERE schema_row.nspname = ?
+                      AND table_row.relname = 'saga_command_inbox'
+                      AND constraint_row.conname = 'legacy_operation_guard'
+                    """, Integer.class, schema));
         }
     }
 
@@ -149,11 +218,11 @@ class DatabaseMigrationLifecycleTest {
     void hibernateValidationRejectsAnIncompatibleSchemaEvenAfterAnOperatorBaseline() throws Exception {
         String schema = createSchema();
         createLegacyLogTableMissingMappedColumn(schema);
-        baseline(schema, "1");
 
-        RuntimeException failure = assertThrows(RuntimeException.class, () -> startApplication(schema));
+        SQLException failure = assertThrows(SQLException.class, () -> baseline(schema, "1"));
 
-        assertTrue(messages(failure).contains("Schema-validation"));
+        assertTrue(messages(failure).contains("required columns have incompatible types or nullability"));
+        assertFalse(hasFlywayHistory(schema));
     }
 
     @Test
@@ -161,11 +230,137 @@ class DatabaseMigrationLifecycleTest {
     void migrationRefusesLegacyColumnsWithIncompatibleTypes() throws Exception {
         String schema = createSchema();
         createLegacyLogTableWithWrongEmailType(schema);
-        baseline(schema, "1");
+        SQLException failure = assertThrows(SQLException.class, () -> baseline(schema, "1"));
 
-        RuntimeException failure = assertThrows(RuntimeException.class, () -> startApplication(schema));
+        assertTrue(messages(failure).contains("required columns have incompatible types or nullability"));
+        assertFalse(hasFlywayHistory(schema));
+    }
 
-        assertTrue(messages(failure).contains("notification_logs has a column type incompatible with V1"));
+    @Test
+    @Timeout(60)
+    void baselineRejectsMissingPrimaryKeyWithoutChangingLegacySchemaOrData() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "ALTER TABLE notification_logs DROP CONSTRAINT notification_logs_pkey");
+
+        assertBaselineRejectedWithoutChanges(schema,
+                "required primary key or unique constraint is missing");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsMissingUniqueConstraintWithoutChangingLegacySchemaOrData() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema,
+                "ALTER TABLE notification_logs DROP CONSTRAINT notification_logs_correlation_id_key");
+
+        assertBaselineRejectedWithoutChanges(schema,
+                "required primary key or unique constraint is missing");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsMissingCorrelationIndexWithoutChangingLegacySchemaOrData() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "DROP INDEX idx_notification_correlation");
+
+        assertBaselineRejectedWithoutChanges(schema,
+                "notification correlation index is missing or malformed");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsWrongOperationCheckEvenWhenItsNameIsExpected() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, true);
+        executeSql(schema, """
+                ALTER TABLE saga_command_inbox
+                ADD CONSTRAINT saga_command_inbox_operation_check
+                CHECK (operation <> 'COMPENSATE')
+                """);
+
+        assertBaselineRejectedWithoutChanges(schema, 2,
+                "Inbox operation CHECK has an unsupported definition");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsPartiallyCreatedUsersOrOutboxTables() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "ALTER TABLE users DROP COLUMN full_name");
+
+        assertBaselineRejectedWithoutChanges(schema,
+                "required columns have incompatible types or nullability");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsMissingRequiredNotNullColumn() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "ALTER TABLE users ALTER COLUMN email DROP NOT NULL");
+
+        assertBaselineRejectedWithoutChanges(schema,
+                "required columns have incompatible types or nullability");
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsUnsupportedCharColumnsAndPreservesLegacyValue() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, """
+                ALTER TABLE notification_logs
+                ALTER COLUMN email TYPE CHAR(512)
+                """);
+        executeSql(schema, """
+                UPDATE notification_logs
+                SET email = 'user@example.test  '
+                WHERE correlation_id = 'legacy-v1'
+                """);
+
+        assertBaselineRejectedWithoutChanges(schema, 1,
+                "incompatible types or nullability|fixed-width CHAR notification columns are unsupported");
+        assertEquals("character", columnValue(schema, "notification_logs", "email", "data_type"));
+        assertEquals("user@example.test", queryString(schema,
+                "SELECT email::text FROM notification_logs WHERE correlation_id = 'legacy-v1'"));
+        assertEquals("user@example.test", queryString(schema,
+                "SELECT CAST('user@example.test  '::CHAR(32) AS VARCHAR(32))"));
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsTrailingSpaceHashWithoutTrimmingOrChangingIt() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, true);
+        String hash = "a".repeat(63) + " ";
+        executeSql(schema, """
+                UPDATE saga_command_inbox
+                SET request_hash = '%s'
+                WHERE command_id = 'legacy-command'
+                """.formatted(hash));
+
+        assertBaselineRejectedWithoutChanges(schema, 2,
+                "Inbox contains a request hash that is not 64 lowercase hexadecimal characters");
+        assertEquals(hash, queryString(schema,
+                "SELECT request_hash FROM saga_command_inbox WHERE command_id = 'legacy-command'"));
+        assertEquals("character varying",
+                columnValue(schema, "saga_command_inbox", "request_hash", "data_type"));
+    }
+
+    @Test
+    @Timeout(60)
+    void baselineRejectsIncompleteOutboxAndPreservesItsStructure() throws Exception {
+        String schema = createSchema();
+        createLegacyTables(schema, false);
+        executeSql(schema, "ALTER TABLE outbox ALTER COLUMN id DROP IDENTITY");
+
+        assertBaselineRejectedWithoutChanges(schema, "outbox.id is not a BY DEFAULT identity column");
+        assertEquals("NO", columnValue(schema, "outbox", "id", "is_identity"));
+        assertFalse(hasFlywayHistory(schema));
     }
 
     private ConfigurableApplicationContext startApplication(String schema) {
@@ -310,15 +505,36 @@ class DatabaseMigrationLifecycleTest {
     }
 
     private void baseline(String schema, String version) throws SQLException {
-        Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
-                .locations("classpath:db/migration")
-                .schemas(schema)
-                .defaultSchema(schema)
-                .baselineVersion(version)
-                .baselineDescription("verified legacy schema")
-                .load()
-                .baseline();
+        LegacySchemaBaseline.baseline(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword(),
+                schema, Integer.parseInt(version));
+    }
+
+    private void executeSql(String schema, String sql) throws SQLException {
+        try (Connection connection = connection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO " + schema);
+            statement.execute(sql);
+        }
+    }
+
+    private void assertBaselineRejectedWithoutChanges(String schema, String expectedMessage)
+            throws SQLException {
+        assertBaselineRejectedWithoutChanges(schema, 1, expectedMessage);
+    }
+
+    private void assertBaselineRejectedWithoutChanges(String schema, int version, String expectedMessage)
+            throws SQLException {
+        String structureBefore = schemaStructureSnapshot(schema);
+        String dataBefore = schemaDataSnapshot(schema);
+
+        SQLException failure = assertThrows(SQLException.class,
+                () -> baseline(schema, Integer.toString(version)));
+
+        assertTrue(messages(failure).matches("(?s).*(" + expectedMessage + ").*"));
+        assertFalse(hasFlywayHistory(schema));
+        assertEquals(structureBefore, schemaStructureSnapshot(schema));
+        assertEquals(dataBefore, schemaDataSnapshot(schema));
     }
 
     private List<String> appliedVersions(Flyway flyway) {
@@ -391,6 +607,102 @@ class DatabaseMigrationLifecycleTest {
                 "SELECT " + property + " FROM information_schema.columns "
                         + "WHERE table_schema = ? AND table_name = ? AND column_name = ?",
                 String.class, schema, table, column);
+    }
+
+    private String columnValue(String schema, String table, String column, String property) {
+        try (Connection connection = connection();
+             Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                     SELECT %s
+                     FROM information_schema.columns
+                     WHERE table_schema = '%s'
+                       AND table_name = '%s'
+                       AND column_name = '%s'
+                     """.formatted(property, schema, table, column))) {
+            return result.next() ? result.getString(1) : null;
+        } catch (SQLException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private String queryString(String schema, String sql) throws SQLException {
+        try (Connection connection = connection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO " + schema);
+            try (var result = statement.executeQuery(sql)) {
+                return result.next() ? result.getString(1) : null;
+            }
+        }
+    }
+
+    private String schemaStructureSnapshot(String schema) throws SQLException {
+        List<String> columns;
+        List<String> constraints;
+        List<String> indexes;
+        try (Connection connection = connection();
+             Statement statement = connection.createStatement()) {
+            columns = queryList(statement, """
+                    SELECT table_name || ':' || column_name || ':' || udt_name || ':'
+                           || COALESCE(character_maximum_length::text, '-') || ':'
+                           || is_nullable || ':' || COALESCE(column_default, '-') || ':'
+                           || is_identity
+                    FROM information_schema.columns
+                    WHERE table_schema = '%s'
+                    ORDER BY table_name, ordinal_position
+                    """.formatted(schema));
+            constraints = queryList(statement, """
+                    SELECT table_row.relname || ':' || constraint_row.conname || ':'
+                           || constraint_row.contype::TEXT || ':'
+                           || pg_get_constraintdef(constraint_row.oid) || ':'
+                           || constraint_row.convalidated
+                    FROM pg_constraint constraint_row
+                    JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
+                    JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+                    WHERE schema_row.nspname = '%s'
+                    ORDER BY table_row.relname, constraint_row.conname
+                    """.formatted(schema));
+            indexes = queryList(statement, """
+                    SELECT tablename || ':' || indexname || ':' || indexdef
+                    FROM pg_indexes
+                    WHERE schemaname = '%s'
+                    ORDER BY tablename, indexname
+                    """.formatted(schema));
+        }
+        return columns + "|" + constraints + "|" + indexes;
+    }
+
+    private String schemaDataSnapshot(String schema) throws SQLException {
+        List<String> rows = new java.util.ArrayList<>();
+        try (Connection connection = connection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO " + schema);
+            for (String table : List.of("notification_logs", "saga_command_inbox", "users", "outbox")) {
+                boolean tableExists;
+                try (var exists = statement.executeQuery(
+                        "SELECT to_regclass('" + table + "') IS NOT NULL")) {
+                    exists.next();
+                    tableExists = exists.getBoolean(1);
+                }
+                if (tableExists) {
+                    rows.addAll(queryList(statement, """
+                            SELECT '%s:' || to_jsonb(row_value)::text
+                            FROM %s row_value
+                            ORDER BY to_jsonb(row_value)::text
+                            """.formatted(table, table)));
+                }
+            }
+        }
+        return rows.toString();
+    }
+
+    private List<String> queryList(Statement statement, String sql) throws SQLException {
+        try (var result = statement.executeQuery(sql)) {
+            List<String> values = new java.util.ArrayList<>();
+            while (result.next()) {
+                values.add(result.getString(1));
+            }
+            return values;
+        }
     }
 
     private boolean hasFlywayHistory(String schema) throws SQLException {
