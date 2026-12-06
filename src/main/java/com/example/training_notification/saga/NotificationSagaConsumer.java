@@ -6,10 +6,13 @@ import com.example.training_notification.dto.NotificationResponseEvent;
 import com.example.training_notification.entity.NotificationLog;
 import com.example.training_notification.repository.NotificationLogRepository;
 import com.example.training_notification.service.impl.EmailNotificationService;
+import com.example.training_notification.saga.outbox.OutboxEvent;
+import com.example.training_notification.saga.outbox.OutboxEventRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.kafka.support.Acknowledgment;
@@ -24,7 +27,9 @@ public class NotificationSagaConsumer {
 
     private final NotificationLogRepository notificationLogRepository;
     private final EmailNotificationService emailNotificationService;
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final NotificationDeliveryStateService deliveryStateService;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     @KafkaListener(topics = "saga.notification.send", containerFactory = "notificationKafkaListenerContainerFactory", groupId = "training-notification-saga")
     @Transactional
@@ -33,14 +38,29 @@ public class NotificationSagaConsumer {
         String userId = event.getUserId();
         log.info("Received saga.notification.send for correlationId={} userId={}", correlationId, userId);
 
-        if (notificationLogRepository.existsByCorrelationId(correlationId)) {
-            log.info("Idempotent skip: notification already processed correlationId={} userId={}", correlationId, userId);
+        if (correlationId == null || correlationId.isBlank()) {
             ack.acknowledge();
+            log.warn("Rejected saga notification with missing correlationId");
             return;
         }
 
         NotificationLog logEntry = new NotificationLog();
         logEntry.setCorrelationId(correlationId);
+        logEntry.setUserId(parseUuid(userId));
+        logEntry.setStatus(NotificationLog.NotificationStatus.PENDING);
+        try {
+            deliveryStateService.reserve(logEntry);
+        } catch (DataIntegrityViolationException e) {
+            Optional<NotificationLog> existing = deliveryStateService.findByCorrelationId(correlationId);
+            if (existing.isPresent()) {
+                log.info("Idempotent skip: notification already claimed correlationId={} status={}",
+                        correlationId, existing.get().getStatus());
+                ack.acknowledge();
+                return;
+            }
+            throw e;
+        }
+
         try {
             boolean success = false;
 
@@ -61,26 +81,29 @@ public class NotificationSagaConsumer {
                 success = false;
             }
 
-            logEntry.setUserId(parseUuid(userId));
             logEntry.setSentAt(LocalDateTime.now());
-            logEntry.setStatus(NotificationLog.NotificationStatus.SENT);
-            notificationLogRepository.save(logEntry);
+            logEntry.setStatus(success
+                    ? NotificationLog.NotificationStatus.SENT
+                    : NotificationLog.NotificationStatus.UNKNOWN);
+            deliveryStateService.recordOutcome(
+                    correlationId,
+                    logEntry.getStatus(),
+                    success ? null : "No email supplied; notification delivery is unknown");
 
             NotificationResponseEvent resp = new NotificationResponseEvent(correlationId, userId, success, null);
-            kafkaTemplate.send("saga.notification.response", correlationId, resp);
+            persistResponse(correlationId, resp);
 
             ack.acknowledge();
             log.info("Processed saga.notification.send completed correlationId={} userId={}", correlationId, userId);
         } catch (Exception e) {
             log.error("Error processing notification correlationId={} userId={}: {}", correlationId, userId, e.getMessage(), e);
-            logEntry.setUserId(parseUuid(userId));
             logEntry.setSentAt(LocalDateTime.now());
-            logEntry.setStatus(NotificationLog.NotificationStatus.FAILED);
+            logEntry.setStatus(NotificationLog.NotificationStatus.UNKNOWN);
             logEntry.setErrorMessage(e.getMessage());
-            notificationLogRepository.save(logEntry);
+            deliveryStateService.recordOutcome(correlationId, NotificationLog.NotificationStatus.UNKNOWN, e.getMessage());
 
             NotificationResponseEvent resp = new NotificationResponseEvent(correlationId, userId, false, e.getMessage());
-            kafkaTemplate.send("saga.notification.response", correlationId, resp);
+            persistResponse(correlationId, resp);
 
             ack.acknowledge();
         }
@@ -115,6 +138,18 @@ public class NotificationSagaConsumer {
             return s == null ? null : java.util.UUID.fromString(s);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private void persistResponse(String correlationId, NotificationResponseEvent response) {
+        try {
+            OutboxEvent event = new OutboxEvent();
+            event.setTopic("saga.notification.response");
+            event.setKey(correlationId);
+            event.setPayload(objectMapper.writeValueAsString(response));
+            outboxEventRepository.save(event);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to persist notification response outbox event", e);
         }
     }
 }
