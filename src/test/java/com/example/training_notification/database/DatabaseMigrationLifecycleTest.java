@@ -2,6 +2,7 @@ package com.example.training_notification.database;
 
 import com.example.training_notification.TrainingNotificationApplication;
 import org.flywaydb.core.Flyway;
+import org.springframework.dao.DataAccessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.boot.WebApplicationType;
@@ -53,6 +54,14 @@ class DatabaseMigrationLifecycleTest {
             assertEquals(1, countIndex(jdbc, schema, "idx_notification_correlation"));
             assertEquals("YES", columnValue(jdbc, schema, "outbox", "id", "is_identity"));
             assertEquals("NO", columnValue(jdbc, schema, "saga_command_inbox", "created_at", "is_nullable"));
+            assertEquals("NO", columnValue(jdbc, schema, "saga_command_inbox", "request_hash", "is_nullable"));
+            assertEquals("NO", columnValue(jdbc, schema, "saga_command_inbox", "operation", "is_nullable"));
+            assertEquals("64", columnValue(jdbc, schema, "saga_command_inbox",
+                    "request_hash", "character_maximum_length"));
+            assertThrows(DataAccessException.class, () -> jdbc.update("""
+                    INSERT INTO saga_command_inbox (command_id, request_hash, operation)
+                    VALUES ('invalid-operation', ?, 'INVALID')
+                    """, "a".repeat(64)));
         }
     }
 
