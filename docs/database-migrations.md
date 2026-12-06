@@ -4,19 +4,42 @@ The application uses Flyway migrations from `classpath:db/migration` and runs Hi
 
 ## Clean database
 
-For an empty PostgreSQL schema, normal application startup applies V1, V2, and V3 in order:
+For an empty PostgreSQL schema, normal application startup applies V1 through V4 in order:
 
 1. V1 creates `notification_logs`.
 2. V2 creates `saga_command_inbox`.
 3. V3 creates the remaining mapped tables (`users` and `outbox`), normalizes legacy-compatible `notification_logs` column widths, and ensures the Inbox operation constraint and timestamp default exist.
+4. V4 independently verifies required keys, nullability, the actual operation-check expression, the notification correlation index, and required defaults/identity metadata.
 
 Subsequent startups validate Flyway history and do not reapply successful migrations. Do not use Hibernate `update` to create or alter application tables.
 
 ## Existing databases without Flyway history
 
-Do not enable `spring.flyway.baseline-on-migrate`. Flyway must stop on a non-empty schema without history until an operator verifies it.
+Do not enable `spring.flyway.baseline-on-migrate`. Flyway must stop on a non-empty schema without history. A manual Flyway `baseline` command by itself is not safe: use the production `LegacySchemaBaseline` command below, which validates the schema before it writes Flyway history.
 
-1. Stop application writers and take a verified backup. Inventory the schema read-only before baselining:
+1. Stop application writers and take a verified backup. Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, and `SPRING_FLYWAY_SCHEMAS` in the operator's protected environment. The schema variable must identify exactly one schema. The command accepts only baseline version `1` or `2`; credentials are never passed as command-line arguments.
+
+   From the application repository, run the validator and baseline operation together:
+
+   ```text
+   mvn -q -Dexec.mainClass=com.example.training_notification.database.LegacySchemaBaseline -Dexec.args=1 org.codehaus.mojo:exec-maven-plugin:3.5.0:java
+   ```
+
+   Use `-Dexec.args=2` only when the legacy Inbox already exists and passes validation. A rejected schema leaves Flyway history untouched and receives no automatic repair. Do not follow a rejection by running the Flyway CLI `baseline` command manually.
+
+2. The command validates against the current schema and allows only these states:
+
+   - **V1:** `notification_logs` is present and matches the supported legacy entity/V1 columns and constraints; `saga_command_inbox` is absent.
+   - **V2:** the same valid `notification_logs` plus an Inbox with the exact mapped columns and supported types. The Inbox operation check may be absent (known Hibernate-created form) or must have the expected PostgreSQL-normalized expression and be validated. Its `created_at` default may be absent or `CURRENT_TIMESTAMP`.
+   - `users` and `outbox` may both be absent or both be present and structurally valid. A partial pair is rejected.
+
+   Both states require `notification_logs` primary key and unique `correlation_id`, and a valid, non-partial, single-column B-tree index on `correlation_id`. Names are not used to establish index or check semantics. Required types, lengths, nullability, defaults, and identity generation are inspected using PostgreSQL catalog metadata. Extra tables/columns and unsupported constraints are rejected.
+
+3. The validator rejects fixed-width `CHAR` for notification string columns, unsupported column types, missing constraints/indexes, incomplete `users`/`outbox`, incorrect check expressions, invalid hash/operation values, and notification values that V3 would otherwise need to narrow. It emits only schema-level diagnostics, never row values.
+
+4. After the baseline command succeeds, inspect Flyway history and start the application normally. V2 and V3/V4 execute in order and Hibernate `validate` remains enabled. If validation fails, preserve the database and arrange a separately reviewed, data-preserving repair.
+
+The read-only inventory queries below are useful for diagnosis, but are not a substitute for the validator:
 
    ```sql
    SELECT table_name, column_name, data_type, udt_name, character_maximum_length,
@@ -39,27 +62,14 @@ Do not enable `spring.flyway.baseline-on-migrate`. Flyway must stop on a non-emp
    ORDER BY tablename, indexname;
    ```
 
-   Compare the result with V1/V2/V3 and the entity mappings below; also inspect Inbox `operation` and `request_hash` values.
-2. Confirm that `notification_logs` has the V1 columns, UUID primary key, unique `correlation_id`, and notification correlation index. Before baselining, confirm all `email` values fit 512 characters and `type`/`status` values fit 50 characters. V3 refuses to narrow values that exceed those limits.
-3. If there is no `saga_command_inbox`, baseline at version 1. If Hibernate already created the Inbox table, baseline at version 2 only after confirming its columns and types match `SagaCommandInboxEntry`. V3 adds the known missing operation check and `created_at` default for this Hibernate-created table.
-4. Use a Flyway CLI version matching the Flyway libraries resolved by this application. Keep the database password in the operator's secret environment, not in command history:
-
-   ```text
-   flyway -url="$JDBC_URL" -user="$DB_USER" -schemas="$DB_SCHEMA" -defaultSchema="$DB_SCHEMA" -baselineVersion=1 -baselineDescription="verified legacy notification schema" baseline
-   flyway -url="$JDBC_URL" -user="$DB_USER" -schemas="$DB_SCHEMA" -defaultSchema="$DB_SCHEMA" info
-   ```
-
-   Use `-baselineVersion=2` instead when the existing Inbox table has also been verified. After reviewing the baseline result, start the application normally; Flyway applies migrations above the baseline and Hibernate validates the result.
-5. If any table, type, constraint, index, or data value cannot be verified, do not baseline. Preserve the database and arrange a separately reviewed, data-preserving schema repair. V3 uses `CREATE TABLE IF NOT EXISTS` only for tables that may already exist from Hibernate; Hibernate validation still rejects incompatible definitions.
-
 Never run Flyway `clean` against a persistent database. Do not manually insert Flyway history rows or baseline an unverified schema. A schema already carrying Flyway history must be inspected with `info` and `validate`, not baselined again.
 
 ## Schema compatibility notes
 
 The original entity defaults did not exactly match V1: JPA defaulted `email`, `type`, and `status` to `VARCHAR(255)` and `error_message` to `VARCHAR(2000)`, while V1 declares `VARCHAR(512)`, `VARCHAR(50)`, `VARCHAR(50)`, and `TEXT`. The entity mappings now declare the V1 definitions. V3 safely normalizes these columns for known Hibernate-created legacy schemas after checking values first.
 
-V2 and `SagaCommandInboxEntry` agree on column names, PostgreSQL types, primary key, nullability, and lengths. V2 stores request hashes as `CHAR(64)`; V3 converts legacy Hibernate-created `VARCHAR(64)` hashes after verifying their length. Hibernate-created Inbox tables do not include V2's SQL check constraint or timestamp default; V3 installs these without recreating the table. `users` and `outbox` were also mapped entities without migration coverage, so V3 adds their schemas before Hibernate validation is enabled.
+V2 and `SagaCommandInboxEntry` agree on column names, PostgreSQL types, primary key, nullability, and lengths. V2 stores request hashes as `CHAR(64)`; the known Hibernate-created legacy form is `VARCHAR(64)`. Before converting `VARCHAR` to `CHAR`, both the baseline validator and V3 require a canonical 64-character lowercase hexadecimal hash. This excludes trailing spaces or any other value that could be changed by PostgreSQL's fixed-width `CHAR` semantics. A pre-existing `CHAR(64)` value is not converted. V3 refuses fixed-width `CHAR` in notification string columns because casting `CHAR` to `VARCHAR` strips trailing spaces. No values are trimmed or normalized. Hibernate-created Inbox tables may omit the V2 operation check and timestamp default; V3 adds these only after checking any existing check expression and all stored operation values. `users` and `outbox` were also mapped entities without migration coverage, so V3 adds their schemas before Hibernate validation is enabled.
 
 ## Verification
 
-The PostgreSQL Testcontainers lifecycle tests start the real Spring application against disposable schemas. They cover clean migration and Hibernate validation, restart/history stability, verified baselines at V1 and V2, reconciliation of an existing Hibernate-created Inbox, refusal to automatically baseline untracked schemas, and refusal to start with an incompatible schema. They do not connect to or migrate developer or production databases.
+The PostgreSQL Testcontainers lifecycle tests invoke the same `LegacySchemaBaseline` production code used by the operator command, then start the real Spring application so Flyway applies pending migrations and Hibernate validates the result. They cover valid V1/V2 baselines, repeated startup, missing keys/indexes, a wrong check expression, partial mapped tables, unsupported types, fixed-width strings, a trailing-space hash, and no data/schema changes on baseline rejection. Tests run only against disposable PostgreSQL containers.
