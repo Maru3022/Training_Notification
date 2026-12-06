@@ -84,6 +84,23 @@
 | `saga.notification.compensate` | consume | `NotificationSagaConsumer` |
 | `saga-notification-command` | consume | `SagaNotificationCommandListener` |
 | `saga-notification-response` | produce (через Outbox) | `SagaNotificationCommandListener` → `OutboxProcessor` |
+| `saga.notification.send.DLT` | consume | DLT recovery listener |
+| `saga.notification.send.REPLAY` | consume (операционный replay) | DLT recovery listener |
+
+### Восстановление доставки `saga.notification.send`
+
+Для `saga.notification.send` запись `notification_logs` сохраняет получателя и текст до внешней отправки. Доставка атомарно захватывается как `PROCESSING`; незавершённая запись `PENDING` подбирается шедулером, а `PROCESSING`, оставшийся дольше пяти минут, переводится в `UNKNOWN`. Сервис делает не более трёх попыток и повторяет только ошибки, для которых известно, что соединение не было установлено. Постоянные ошибки завершаются в `FAILED`. Если SMTP мог принять письмо, но подтверждение потерялось, результат остаётся `UNKNOWN` и автоматически не отправляется повторно: exactly-once для внешнего SMTP не гарантируется.
+
+Ошибки Kafka повторяются с экспоненциальной задержкой; после исчерпания попыток событие направляется в `saga.notification.send.DLT`. DLT-консьюмер хранит конечный результат идемпотентно; сбои его БД повторяются без публикации обратно в DLT. После устранения причины оператор может отправить исходное событие с тем же `correlationId` в `saga.notification.send.REPLAY`. Replay принимается только для записей `FAILED/KAFKA_DLT`, использует сохранённый payload и не сбрасывает счётчик попыток. Ограничьте право публикации в этот топик операционными Kafka ACL.
+
+Состояние и причина доступны для диагностики по `correlation_id`:
+
+```sql
+SELECT correlation_id, status, error_kind, error_message, attempt_count,
+       last_attempt_at, next_attempt_at
+FROM notification_logs
+WHERE correlation_id = :correlation_id;
+```
 
 ## Технологический стек
 

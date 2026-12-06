@@ -61,8 +61,21 @@ public class NotificationLog {
     @Column(name = "step")
     private String step;
 
+    @Column(name = "attempt_count", nullable = false)
+    private Integer attemptCount = 0;
+
+    @Column(name = "last_attempt_at")
+    private LocalDateTime lastAttemptAt;
+
+    @Column(name = "next_attempt_at")
+    private LocalDateTime nextAttemptAt;
+
+    @Column(name = "error_kind", length = 32)
+    private String errorKind;
+
     public enum NotificationStatus {
         PENDING,
+        PROCESSING,
         SENT,
         FAILED,
         UNKNOWN,
