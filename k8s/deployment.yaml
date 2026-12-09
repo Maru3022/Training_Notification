@@ -17,6 +17,13 @@ spec:
         app.kubernetes.io/part-of: training-platform
     spec:
       serviceAccountName: training-notification
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: training-notification
           image: your-registry/training-notification:latest
@@ -28,6 +35,15 @@ spec:
                 name: training-notification-config
             - secretRef:
                 name: training-notification-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: 256Mi
@@ -45,6 +61,11 @@ spec:
               path: /actuator/health/readiness
               port: 8080
             initialDelaySeconds: 20
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 
 ---
 apiVersion: v1
