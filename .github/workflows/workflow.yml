@@ -12,6 +12,7 @@ permissions:
   contents: read
 env:
   JAVA_VERSION: '17'
+  EUREKA_CLIENT_ENABLED: 'false'
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/training-notification
 jobs:
   ci:
