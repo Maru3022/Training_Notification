@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main, tech/temporal, feat/notification-flyway-lifecycle, fix/notification-idempotent-send]
+    branches: [main, tech/temporal, feat/notification-flyway-lifecycle, fix/notification-idempotent-send, feat/notification-delivery-recovery]
   push:
     branches: [main]
   workflow_dispatch:
