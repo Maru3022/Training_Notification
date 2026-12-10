@@ -5,13 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.messaging.handler.annotation.Headers;
-import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.kafka.support.Acknowledgment;
-import org.springframework.messaging.MessageHeaders;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
 
 @Service
 @RequiredArgsConstructor
@@ -50,19 +46,10 @@ public class NotificationDltListener {
             acknowledgment.acknowledge();
             return;
         }
-        deliveryStateService.recordDltFailure(event, dltFailureReason(headers));
+        deliveryStateService.recordDltFailure(event, "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
         log.warn("Notification DLT outcome recorded correlationId={}",
                 event.getCorrelationId());
         acknowledgment.acknowledge();
-    }
-
-    private String dltFailureReason(MessageHeaders headers) {
-        Object value = headers.get(KafkaHeaders.DLT_EXCEPTION_MESSAGE);
-        if (value instanceof byte[] bytes) {
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
-        String reason = value == null ? "Kafka listener failure reason unavailable" : value.toString();
-        return reason.length() <= 1000 ? reason : reason.substring(0, 1000);
     }
 
     private boolean isPersistable(NotificationCommandEvent event) {
