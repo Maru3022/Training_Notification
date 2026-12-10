@@ -29,7 +29,10 @@ spec:
           image: your-registry/training-notification:latest
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8080
+            - name: http
+              containerPort: 8086
+            - name: management
+              containerPort: 8081
           envFrom:
             - configMapRef:
                 name: training-notification-config
