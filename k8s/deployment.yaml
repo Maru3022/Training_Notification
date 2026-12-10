@@ -80,6 +80,6 @@ spec:
   selector:
     app.kubernetes.io/name: training-notification
   ports:
-    - port: 8080
-      targetPort: 8080
+    - port: 80
+      targetPort: 8086
       protocol: TCP
