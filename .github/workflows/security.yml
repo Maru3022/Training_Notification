@@ -15,11 +15,14 @@ concurrency:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   codeql:
     name: CodeQL Java analysis
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -121,16 +124,16 @@ jobs:
         shell: bash
         run: |
           set +e
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \\
-            -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 image \\
-            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 \\
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 image \
+            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 \
             --format json --output /output/trivy-image.json training-notification:security-check
           status=$?
           set -e
           if [ -s "$RUNNER_TEMP/trivy-image.json" ]; then
             jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
               ["IMAGE", .VulnerabilityID, .PkgName, .InstalledVersion,
-               (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \\
+               (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \
               "$RUNNER_TEMP/trivy-image.json" | sed 's/^/Trivy image finding: /'
           fi
           exit "$status"
