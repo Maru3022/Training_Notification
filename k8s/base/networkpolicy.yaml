@@ -12,10 +12,14 @@ spec:
     - Ingress
     - Egress
   ingress:
+    # Only the authenticated API Gateway may reach the notification HTTP port.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: fitness-platform
+          podSelector:
+            matchLabels:
+              app: api-gateway
       ports:
         - protocol: TCP
           port: 8086
