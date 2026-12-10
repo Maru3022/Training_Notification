@@ -12,6 +12,7 @@ data:
   SPRING_MAIL_HOST: smtp.gmail.com
   SPRING_MAIL_PORT: "587"
   SPRING_MAIL_USERNAME: notifications@example.com
+  EUREKA_SERVER_URL: http://eureka-server.eureka.svc.cluster.local:8761/eureka/
   TELEGRAM_ENABLED: "false"
   FIREBASE_ENABLED: "false"
   MANAGEMENT_SERVER_PORT: "8081"
