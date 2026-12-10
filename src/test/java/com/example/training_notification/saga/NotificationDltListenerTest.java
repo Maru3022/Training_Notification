@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.support.Acknowledgment;
 
-
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
@@ -21,7 +20,8 @@ class NotificationDltListenerTest {
 
         new NotificationDltListener(state, new ObjectMapper()).onDlt(payload, ack);
 
-        verify(state).recordDltFailure(event, "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
+        verify(state).recordDltFailure(event,
+                "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
         verify(ack).acknowledge();
     }
 
