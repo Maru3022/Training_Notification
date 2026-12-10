@@ -67,21 +67,23 @@ jobs:
               "$RUNNER_TEMP/gitleaks-working-tree.json" | sed 's/^/Gitleaks current-tree finding: /'
           fi
           exit "$status"
-      # Historical findings are reported, not silently allowlisted. Rotate exposed
-      # credentials and coordinate repository-wide history cleanup separately.
-      - name: Audit historical commits (advisory until history is remediated)
+      - name: Block secrets in full git history
         shell: bash
         run: |
+          set +e
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" \
             zricethezav/gitleaks:v8.30.0 git /repo --log-opts=HEAD \
               --redact=100 --report-format=json --report-path=/output/gitleaks-history.json \
-              --exit-code=0
-          if [ -s "$RUNNER_TEMP/gitleaks-history.json" ] && [ "$(jq 'length' "$RUNNER_TEMP/gitleaks-history.json")" -gt 0 ]; then
+              --exit-code=1
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/gitleaks-history.json" ]; then
             jq -r '.[] | [.RuleID, .File, .StartLine, .Commit, .Fingerprint] | @tsv' \
-              "$RUNNER_TEMP/gitleaks-history.json" | sed 's/^/Historical Gitleaks finding: /'
-            echo "::warning::Gitleaks found historical secrets in repository history. Rotate affected credentials and coordinate history cleanup."
+              "$RUNNER_TEMP/gitleaks-history.json" | sed 's/^/Gitleaks historical finding: /'
           fi
+          exit "$status"
+
   vulnerability-scan:
     name: Trivy source, dependency, and configuration scan
     runs-on: ubuntu-latest
