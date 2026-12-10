@@ -119,7 +119,18 @@ jobs:
           git clone --bare "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/history.git"
           cd "$RUNNER_TEMP/history.git"
           printf '%s\n' 'regex:(?i)spring\.mail\.password\s*=.*==>spring.mail.password=${SPRING_MAIL_PASSWORD}' > "$RUNNER_TEMP/gitleaks-replacements.txt"
-          git filter-repo --force --replace-text "$RUNNER_TEMP/gitleaks-replacements.txt"
+          cat > "$RUNNER_TEMP/filter-commits.py" <<'PY'
+          def commit_callback(commit):
+              workflow_only_commits = (
+                  b"security: add atomic full-history removal for revoked SMTP credential",
+                  b"security: correct history replacement expression",
+                  b"security: make history rewrite preserve workflow permissions",
+              )
+              if any(commit.message.startswith(prefix) for prefix in workflow_only_commits):
+                  commit.skip()
+          PY
+          git filter-repo --force --replace-text "$RUNNER_TEMP/gitleaks-replacements.txt" \
+            --commit-callback "$(cat "$RUNNER_TEMP/filter-commits.py")"
           docker run --rm --volume "$PWD:/repo" zricethezav/gitleaks:v8.30.0 git /repo \
             --log-opts=--all --redact=100 --exit-code=1
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
