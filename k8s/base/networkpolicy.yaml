@@ -33,16 +33,30 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Application dependencies and external notification providers.
-    # Standard NetworkPolicy cannot express FQDN allowlists; external access
-    # is therefore restricted to the required service ports.
-    - ports:
+    # PostgreSQL, Redis and Kafka are limited to their dedicated namespaces.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+      ports:
         - protocol: TCP
           port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cache
+      ports:
         - protocol: TCP
           port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kafka
+      ports:
         - protocol: TCP
           port: 9092
+    # Eureka and external providers are limited to their required ports.
+    - ports:
         - protocol: TCP
           port: 8761
         - protocol: TCP
