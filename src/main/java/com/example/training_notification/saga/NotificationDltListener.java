@@ -21,7 +21,7 @@ public class NotificationDltListener {
             topics = "${fitflow.notification.dlt-topic:saga.notification.send.DLT}",
             groupId = "training-notification-dlt",
             containerFactory = "notificationDltListenerContainerFactory")
-    public void onDlt(byte[] payload, @Headers MessageHeaders headers, Acknowledgment acknowledgment) {
+    public void onDlt(byte[] payload, Acknowledgment acknowledgment) {
         if (payload == null) {
             log.error("Discarding null DLT tombstone");
             acknowledgment.acknowledge();
