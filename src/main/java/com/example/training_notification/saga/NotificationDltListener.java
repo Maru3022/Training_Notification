@@ -32,7 +32,7 @@ public class NotificationDltListener {
             event = objectMapper.readValue(payload, NotificationCommandEvent.class);
         } catch (java.io.IOException e) {
             log.error("Cannot parse DLT notification payload ({} bytes); original remains in DLT for diagnosis",
-                    payload == null ? 0 : payload.length, e);
+                    payload.length);
             acknowledgment.acknowledge();
             return;
         }
