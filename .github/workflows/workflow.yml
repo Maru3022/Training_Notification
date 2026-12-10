@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main, tech/temporal, feat/notification-flyway-lifecycle, fix/notification-idempotent-send, feat/notification-delivery-recovery]
+    branches: [main, tech/temporal, feat/notification-flyway-lifecycle, fix/notification-idempotent-send, feat/notification-delivery-recovery, security/disable-service-account-token]
   push:
     branches: [main]
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
         env:
           POSTGRES_DB: notification_db
           POSTGRES_USER: myuser
-          POSTGRES_PASSWORD: secret
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
         ports:
           - 5432:5432
         options: >-
@@ -62,11 +62,12 @@ jobs:
         env:
           SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/notification_db
           SPRING_DATASOURCE_USERNAME: myuser
-          SPRING_DATASOURCE_PASSWORD: secret
+          SPRING_DATASOURCE_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           SPRING_DATA_REDIS_HOST: localhost
           SPRING_DATA_REDIS_PORT: 6379
           SPRING_MAIL_USERNAME: ci@example.com
-          SPRING_MAIL_PASSWORD: ci-placeholder
+          SPRING_MAIL_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          INTERNAL_GATEWAY_SECRET: ci-gateway-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Install kubectl
         shell: bash
         run: |
