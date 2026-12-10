@@ -97,3 +97,40 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/trivy-results.json"
           exit "$status"
+
+  image-scan:
+    name: Built runtime image vulnerability scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Set up Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Build application artifact
+        run: mvn -B -ntp -DskipTests package
+      - name: Build production runtime image
+        run: docker build --pull --file dockerfile --tag training-notification:security-check .
+      - name: Scan the exact runtime image with Trivy
+        shell: bash
+        run: |
+          set +e
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \\
+            -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 image \\
+            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 \\
+            --format json --output /output/trivy-image.json training-notification:security-check
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/trivy-image.json" ]; then
+            jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
+              ["IMAGE", .VulnerabilityID, .PkgName, .InstalledVersion,
+               (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \\
+              "$RUNNER_TEMP/trivy-image.json" | sed 's/^/Trivy image finding: /'
+          fi
+          exit "$status"
