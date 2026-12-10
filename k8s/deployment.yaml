@@ -27,8 +27,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: training-notification
-          image: your-registry/training-notification:latest
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/maru3022/training_notification:latest
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8086
