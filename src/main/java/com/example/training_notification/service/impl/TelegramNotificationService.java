@@ -6,9 +6,15 @@ import com.example.training_notification.service.interfaces.NotificationSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
+
+import java.net.URI;
 
 @Service
 @Slf4j
@@ -25,19 +31,26 @@ public class TelegramNotificationService implements NotificationSender {
         sendTelegramMessage(request.recipient(), request.message());
     }
 
-    public void sendTelegramMessage(String target, String text){
-        String url = UriComponentsBuilder
-                .fromUriString("https://api.telegram.org/bot" + botToken + "/sendMessage")
-                .queryParam("chat_id", target)
-                .queryParam("text", text)
-                .build()
-                .toUriString();
+    public void sendTelegramMessage(String target, String message) {
+        if (botToken == null || botToken.isBlank() || target == null || target.isBlank()) {
+            log.warn("Telegram notification skipped because required configuration is missing");
+            return;
+        }
+
+        URI endpoint = URI.create("https://api.telegram.org/bot" + botToken + "/sendMessage");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("chat_id", target);
+        form.add("text", message == null ? "" : message);
 
         try {
-            restTemplate.getForObject(url, String.class);
-            log.info("[SUCCESS] Telegram notification sent to: {}", target);
+            restTemplate.postForObject(endpoint, new HttpEntity<>(form, headers), String.class);
+            log.info("Telegram notification sent");
         } catch (Exception e) {
-            log.error("[ERROR] Failed to send Telegram notification to {}: {}", target, e.getMessage());
+            // HTTP client exceptions may contain the request URI, including the bot token.
+            log.error("Telegram notification failed: {}", e.getClass().getSimpleName());
         }
     }
 

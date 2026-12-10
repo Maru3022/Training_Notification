@@ -20,4 +20,32 @@ spec:
         - protocol: TCP
           port: 8086
   egress:
-    - {}
+    # Cluster DNS is the only unrestricted infrastructure dependency.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Application dependencies and external notification providers.
+    # Standard NetworkPolicy cannot express FQDN allowlists; external access
+    # is therefore restricted to the required service ports.
+    - ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 8761
+        - protocol: TCP
+          port: 587
+        - protocol: TCP
+          port: 443
