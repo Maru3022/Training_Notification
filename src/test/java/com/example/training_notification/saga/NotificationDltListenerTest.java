@@ -4,9 +4,7 @@ import com.example.training_notification.dto.NotificationCommandEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.support.Acknowledgment;
-import org.springframework.messaging.MessageHeaders;
 
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -21,9 +19,9 @@ class NotificationDltListenerTest {
                 "correlation-dlt", "user-1", "user@example.test", "User");
         byte[] payload = new ObjectMapper().writeValueAsBytes(event);
 
-        new NotificationDltListener(state, new ObjectMapper()).onDlt(payload, new MessageHeaders(Map.of()), ack);
+        new NotificationDltListener(state, new ObjectMapper()).onDlt(payload, ack);
 
-        verify(state).recordDltFailure(event, "Kafka listener failure reason unavailable");
+        verify(state).recordDltFailure(event, "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
         verify(ack).acknowledge();
     }
 
@@ -33,7 +31,7 @@ class NotificationDltListenerTest {
         Acknowledgment ack = mock(Acknowledgment.class);
 
         new NotificationDltListener(state, new ObjectMapper()).onDlt(
-                "{invalid".getBytes(java.nio.charset.StandardCharsets.UTF_8), new MessageHeaders(Map.of()), ack);
+                "{invalid".getBytes(java.nio.charset.StandardCharsets.UTF_8), ack);
 
         verify(state, never()).recordDltFailure(any(), any());
         verify(ack).acknowledge();
@@ -59,8 +57,7 @@ class NotificationDltListenerTest {
         doThrow(new IllegalStateException("database unavailable")).when(state).recordDltFailure(any(), any());
 
         assertThrows(IllegalStateException.class, () -> new NotificationDltListener(state, new ObjectMapper())
-                .onDlt("{\"correlationId\":\"c-1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                        new MessageHeaders(Map.of()), ack));
+                .onDlt("{\"correlationId\":\"c-1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8), ack));
 
         verify(ack, never()).acknowledge();
     }
