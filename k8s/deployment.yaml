@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: training-notification
+  namespace: training-notification
   labels:
     app.kubernetes.io/name: training-notification
     app.kubernetes.io/part-of: training-platform
