@@ -8,7 +8,6 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Service;
 
-
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -46,7 +45,8 @@ public class NotificationDltListener {
             acknowledgment.acknowledge();
             return;
         }
-        deliveryStateService.recordDltFailure(event, "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
+        deliveryStateService.recordDltFailure(event,
+                "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
         log.warn("Notification DLT outcome recorded correlationId={}",
                 event.getCorrelationId());
         acknowledgment.acknowledge();
