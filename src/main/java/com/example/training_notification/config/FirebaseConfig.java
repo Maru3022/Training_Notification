@@ -26,8 +26,10 @@ public class FirebaseConfig {
                 FirebaseApp.initializeApp(options);
                 log.info("Firebase has been successfully initialized");
             }
-        } catch (IOException | IllegalStateException e) {
-            log.error("Firebase initialization failed: {}", e.getClass().getSimpleName());
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "Firebase is enabled but workload identity or Application Default Credentials are unavailable",
+                    e);
         }
     }
 }
