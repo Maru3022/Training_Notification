@@ -20,7 +20,7 @@ spec:
         - protocol: TCP
           port: 8086
   egress:
-    # Cluster DNS is the only unrestricted infrastructure dependency.
+    # Allow DNS only to the cluster DNS pods.
     - to:
         - namespaceSelector:
             matchLabels:
