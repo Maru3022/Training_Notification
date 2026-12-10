@@ -19,7 +19,7 @@ public class GatewayTrustFilter extends OncePerRequestFilter {
     private static final String SECRET_HEADER = "X-Internal-Gateway-Secret";
     private final String expectedSecret;
 
-    public GatewayTrustFilter(@Value("${internal.gateway.secret:}") String expectedSecret) {
+    public GatewayTrustFilter(@Value("${internal.gateway.secret}") String expectedSecret) {
         this.expectedSecret = expectedSecret;
     }
 

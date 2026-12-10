@@ -17,6 +17,15 @@ class GatewayTrustFilterTest {
     }
 
     @Test
+    void rejectsRequestsWhenGatewaySecretIsNotConfigured() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/v1/notifications/test");
+        request.addHeader("X-Internal-Gateway-Secret", "any-value");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("").doFilter(request, response, new MockFilterChain());
+        assertEquals(403, response.getStatus());
+    }
+
+    @Test
     void rejectsIncorrectGatewaySecretAndForgedIdentityHeaders() throws Exception {
         var request = new MockHttpServletRequest("POST", "/api/v1/notifications/test");
         request.addHeader("X-User-Role", "ADMIN");

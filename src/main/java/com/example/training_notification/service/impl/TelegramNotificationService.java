@@ -21,10 +21,17 @@ import java.net.URI;
 @ConditionalOnProperty(name = "telegram.enabled", havingValue = "true", matchIfMissing = false)
 public class TelegramNotificationService implements NotificationSender {
 
-    @Value("${telegram.bot.token}")
-    private String botToken;
+    private final String botToken;
+    private final RestTemplate restTemplate;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    public TelegramNotificationService(@Value("${telegram.bot.token}") String botToken) {
+        if (botToken == null || botToken.isBlank()) {
+            throw new IllegalStateException(
+                    "Telegram notifications are enabled but TELEGRAM_BOT_TOKEN is not configured");
+        }
+        this.botToken = botToken;
+        this.restTemplate = new RestTemplate();
+    }
 
     @Override
     public void send(NotificationRequest request) {
@@ -32,8 +39,8 @@ public class TelegramNotificationService implements NotificationSender {
     }
 
     public void sendTelegramMessage(String target, String message) {
-        if (botToken == null || botToken.isBlank() || target == null || target.isBlank()) {
-            log.warn("Telegram notification skipped because required configuration is missing");
+        if (target == null || target.isBlank()) {
+            log.warn("Telegram notification skipped because the recipient is missing");
             return;
         }
 
