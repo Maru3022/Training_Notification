@@ -55,9 +55,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
-    # Eureka and external providers are limited to their required ports.
-    - ports:
+    # Eureka is limited to its dedicated namespace; SMTP is the only external egress.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: eureka
+      ports:
         - protocol: TCP
           port: 8761
+    - ports:
         - protocol: TCP
           port: 587
