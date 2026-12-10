@@ -6,7 +6,6 @@ metadata:
     app.kubernetes.io/name: training-notification
 data:
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql.database.svc.cluster.local:5432/notification_db
-  SPRING_DATASOURCE_USERNAME: myuser
   SPRING_DATA_REDIS_HOST: redis-master.cache.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
   SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka.kafka.svc.cluster.local:9092
