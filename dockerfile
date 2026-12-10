@@ -1,9 +1,10 @@
-# Build already happened in CI, only the runtime image is needed here.
-FROM gcr.io/distroless/java17-debian13:nonroot
+# Runtime-only image. The CI pipeline builds the JAR before this stage.
+# Wolfi-based Chainguard JRE avoids the currently unpatched Debian 13 base packages.
+FROM cgr.dev/chainguard/jre:openjdk-17
 
 WORKDIR /app
-COPY target/*.jar app.jar
+COPY --chown=10001:10001 target/*.jar /app/app.jar
 
-# Distroless already runs as nonroot and keeps the image surface minimal.
+USER 10001:10001
 EXPOSE 8086 8081
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+ENTRYPOINT ["/usr/bin/java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
