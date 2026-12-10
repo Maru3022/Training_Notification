@@ -61,5 +61,3 @@ spec:
           port: 8761
         - protocol: TCP
           port: 587
-        - protocol: TCP
-          port: 443
