@@ -1,0 +1,155 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [main, feat/notification-delivery-recovery, security/disable-service-account-token]
+  push:
+    branches: [main, security/disable-service-account-token]
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL Java analysis
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Set up Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: java-kotlin
+          build-mode: autobuild
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+
+  secret-scan:
+    name: Gitleaks secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Block secrets in the current source tree
+        shell: bash
+        run: |
+          set +e
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" \
+            zricethezav/gitleaks:v8.30.0 dir /repo \
+              --redact=100 --report-format=json --report-path=/output/gitleaks-working-tree.json \
+              --exit-code=1
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/gitleaks-working-tree.json" ]; then
+            jq -r '.[] | [.RuleID, .File, .StartLine, .Fingerprint] | @tsv' \
+              "$RUNNER_TEMP/gitleaks-working-tree.json" | sed 's/^/Gitleaks current-tree finding: /'
+          fi
+          exit "$status"
+      - name: Block secrets in full git history
+        shell: bash
+        run: |
+          set +e
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" \
+            zricethezav/gitleaks:v8.30.0 git /repo --log-opts=HEAD \
+              --redact=100 --report-format=json --report-path=/output/gitleaks-history.json \
+              --exit-code=1
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/gitleaks-history.json" ]; then
+            jq -r '.[] | [.RuleID, .File, .StartLine, .Commit, .Fingerprint] | @tsv' \
+              "$RUNNER_TEMP/gitleaks-history.json" | sed 's/^/Gitleaks historical finding: /'
+          fi
+          exit "$status"
+
+  vulnerability-scan:
+    name: Trivy source, dependency, and configuration scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Scan filesystem and report redacted findings
+        shell: bash
+        run: |
+          set +e
+          docker run --rm -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 fs \
+            --scanners vuln,secret,misconfig --severity CRITICAL,HIGH --exit-code 1 \
+            --format json --output /output/trivy-results.json /repo
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/trivy-results.json" ]; then
+            jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
+              ["VULN", .VulnerabilityID, .PkgName, .InstalledVersion,
+               (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
+            jq -r '.Results[]? | .Target as $target | .Misconfigurations[]? |
+              ["MISCONFIG", .ID, .Title, .Severity, $target,
+               (.CauseMetadata.StartLine // 0)] | @tsv' \
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
+            jq -r '.Results[]? | .Target as $target | .Secrets[]? |
+              ["SECRET", .RuleID, .Title, .Severity, $target,
+               (.StartLine // 0)] | @tsv' \
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
+          fi
+          rm -f "$RUNNER_TEMP/trivy-results.json"
+          exit "$status"
+
+  image-scan:
+    name: Built runtime image vulnerability scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Set up Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Build application artifact
+        run: mvn -B -ntp -DskipTests package
+      - name: Build production runtime image
+        run: docker build --pull --file dockerfile --tag training-notification:security-check .
+      - name: Scan the exact runtime image with Trivy
+        shell: bash
+        run: |
+          set +e
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 image \
+            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 \
+            --format json --output /output/trivy-image.json training-notification:security-check
+          status=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/trivy-image.json" ]; then
+            jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
+              ["IMAGE", .VulnerabilityID, .PkgName, .InstalledVersion,
+               (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \
+              "$RUNNER_TEMP/trivy-image.json" | sed 's/^/Trivy image finding: /'
+          fi
+          exit "$status"

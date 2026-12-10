@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: training-notification
+  namespace: training-notification
   labels:
     app.kubernetes.io/name: training-notification
     app.kubernetes.io/part-of: training-platform
@@ -17,17 +18,36 @@ spec:
         app.kubernetes.io/part-of: training-platform
     spec:
       serviceAccountName: training-notification
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: training-notification
-          image: your-registry/training-notification:latest
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/maru3022/training_notification:latest
+          imagePullPolicy: Always
           ports:
-            - containerPort: 8080
+            - name: http
+              containerPort: 8086
+            - name: management
+              containerPort: 8081
           envFrom:
             - configMapRef:
                 name: training-notification-config
             - secretRef:
                 name: training-notification-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: 256Mi
@@ -38,24 +58,30 @@ spec:
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8080
+              port: 8081
             initialDelaySeconds: 45
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8080
+              port: 8081
             initialDelaySeconds: 20
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: training-notification
+  namespace: training-notification
 spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: training-notification
   ports:
-    - port: 8080
-      targetPort: 8080
+    - port: 80
+      targetPort: 8086
       protocol: TCP

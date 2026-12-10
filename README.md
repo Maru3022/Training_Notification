@@ -127,17 +127,30 @@ JDK 17+, Maven Wrapper, PostgreSQL, Redis, Kafka.
 
 ```bash
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5433/notification_db
-SPRING_DATASOURCE_USERNAME=myuser
-SPRING_DATASOURCE_PASSWORD=secret
 SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 SPRING_DATA_REDIS_HOST=localhost
 SPRING_DATA_REDIS_PORT=6380
-SPRING_MAIL_USERNAME=
-SPRING_MAIL_PASSWORD=
-TELEGRAM_ENABLED=false
-TELEGRAM_BOT_TOKEN=
-FIREBASE_ENABLED=false
 MANAGEMENT_SERVER_PORT=8081
+```
+
+Provide `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`,
+`SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, and `INTERNAL_GATEWAY_SECRET`
+through the local environment or a secret manager before starting the service.
+The gateway secret must match the value configured for the API Gateway. Do not
+put credential values in this file or commit local environment files. Telegram
+is disabled by default; when enabled, `TELEGRAM_BOT_TOKEN` must be configured.
+
+For an interactive Bash session, credentials can be read without echoing
+passwords:
+
+```bash
+read -r -p "Database username: " SPRING_DATASOURCE_USERNAME
+read -r -s -p "Database password: " SPRING_DATASOURCE_PASSWORD; printf '\n'
+read -r -p "SMTP username: " SPRING_MAIL_USERNAME
+read -r -s -p "SMTP app password: " SPRING_MAIL_PASSWORD; printf '\n'
+read -r -s -p "Shared API Gateway secret: " INTERNAL_GATEWAY_SECRET; printf '\n'
+export SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD
+export SPRING_MAIL_USERNAME SPRING_MAIL_PASSWORD INTERNAL_GATEWAY_SECRET
 ```
 
 ### Сборка и тесты
