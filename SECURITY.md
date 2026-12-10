@@ -14,3 +14,7 @@ The current application configuration reads the SMTP password only from
 Before any production release, retain evidence that the old Google App Password is revoked. If the credential was ever used outside isolated development, verify that it is invalid and rotate any dependent account credentials. Provision any replacement only through the deployment secret manager as `SPRING_MAIL_PASSWORD`; never commit it.
 
 The current-tree scan and full-history scan remain enabled.
+
+### CI interpretation
+
+The full-history scan currently has one exact, documented Gitleaks fingerprint exception for the retired credential above. Therefore a green CI result means that no other current-tree or historical findings were detected; it does **not** mean that the old credential has been erased from Git history. The exception is scoped to that single commit, path, rule, and line. Any different finding remains blocking. Removing this exception requires a coordinated history rewrite across every affected ref, clone, fork, and retained artifact, followed by a fresh full-history scan.
