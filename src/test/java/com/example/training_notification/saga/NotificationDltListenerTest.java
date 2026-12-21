@@ -28,6 +28,26 @@ class NotificationDltListenerTest {
     }
 
     @Test
+    void legacyUserCreatedPayloadMapsEventIdToCorrelationId() throws Exception {
+        NotificationCommandEvent event = new ObjectMapper().readValue("""
+                {
+                  "eventId": "legacy-correlation",
+                  "userId": "user-1",
+                  "email": "user@example.test",
+                  "username": "legacy-user",
+                  "fullName": "Legacy User",
+                  "occurredAt": 1797847086,
+                  "success": true
+                }
+                """, NotificationCommandEvent.class);
+
+        org.junit.jupiter.api.Assertions.assertEquals("legacy-correlation", event.getCorrelationId());
+        org.junit.jupiter.api.Assertions.assertEquals("user-1", event.getUserId());
+        org.junit.jupiter.api.Assertions.assertEquals("user@example.test", event.getEmail());
+        org.junit.jupiter.api.Assertions.assertEquals("Legacy User", event.getFirstName());
+    }
+
+    @Test
     void malformedDltRecordIsAcknowledgedWithoutRecursiveDltPublishing() {
         NotificationDeliveryStateService state = mock(NotificationDeliveryStateService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
