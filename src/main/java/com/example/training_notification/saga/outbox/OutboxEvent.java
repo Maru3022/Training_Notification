@@ -27,14 +27,32 @@ public class OutboxEvent {
     @Enumerated(EnumType.STRING)
     private Status status;
 
+    @Column(name = "retry_count", nullable = false)
+    private Integer retryCount = 0;
+
+    @Column(name = "max_retries", nullable = false)
+    private Integer maxRetries = 5;
+
+    private LocalDateTime nextRetryAt;
+
+    @Column(columnDefinition = "TEXT")
+    private String lastError;
+
+    private LocalDateTime lockedUntil;
+
+    @Column(length = 36)
+    private String claimToken;
+
     private LocalDateTime createdAt;
     private LocalDateTime processedAt;
 
-    public enum Status { PENDING, SENT, FAILED }
+    public enum Status { PENDING, PROCESSING, RETRY_WAIT, SENT, DEAD }
 
     @PrePersist
     public void prePersist() {
         if (createdAt == null) createdAt = LocalDateTime.now();
         if (status == null) status = Status.PENDING;
+        if (retryCount == null) retryCount = 0;
+        if (maxRetries == null || maxRetries < 1) maxRetries = 5;
     }
 }
