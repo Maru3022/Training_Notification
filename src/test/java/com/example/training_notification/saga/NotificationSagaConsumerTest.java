@@ -4,6 +4,7 @@ import com.example.training_notification.dto.NotificationCommandEvent;
 import com.example.training_notification.entity.NotificationLog;
 import com.example.training_notification.repository.NotificationLogRepository;
 import com.example.training_notification.service.impl.EmailNotificationService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,7 +38,35 @@ class NotificationSagaConsumerTest {
     @BeforeEach
     void setUp() {
         consumer = new NotificationSagaConsumer(
-                notificationLogRepository, emailNotificationService, deliveryStateService);
+                notificationLogRepository, emailNotificationService, deliveryStateService, new ObjectMapper());
+    }
+
+    @Test
+    void acceptsSagaUserCreatedEventJsonAndMapsEventIdToCorrelationId() {
+        String userId = UUID.randomUUID().toString();
+        NotificationLog claimed = new NotificationLog();
+        claimed.setCorrelationId("correlation-1");
+        claimed.setEmail("user@example.test");
+        claimed.setMessage("Hello, User!");
+        claimed.setType(com.example.training_notification.dto.NotificationType.EMAIL);
+        when(deliveryStateService.startAttempt(eq("correlation-1"), any())).thenReturn(Optional.of(claimed));
+        when(emailNotificationService.sendDetailed(any()))
+                .thenReturn(EmailNotificationService.EmailDeliveryResult.success());
+
+        consumer.handleSendNotification(
+                "{\"eventId\":\"correlation-1\",\"userId\":\"" + userId
+                        + "\",\"email\":\"user@example.test\",\"fullName\":\"User\"}",
+                acknowledgment);
+
+        verify(deliveryStateService).reserve(argThat(reservation ->
+                "correlation-1".equals(reservation.getCorrelationId())
+                        && "user@example.test".equals(reservation.getEmail())
+                        && "Hello, User!".equals(reservation.getMessage())
+                        && reservation.getStatus() == NotificationLog.NotificationStatus.PENDING));
+        verify(emailNotificationService).sendDetailed(any());
+        verify(deliveryStateService).recordOutcome(
+                "correlation-1", EmailNotificationService.EmailDeliveryResult.success());
+        verify(acknowledgment).acknowledge();
     }
 
     @Test
