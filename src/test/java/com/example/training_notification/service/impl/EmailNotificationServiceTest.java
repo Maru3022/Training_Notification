@@ -17,6 +17,7 @@ import java.net.SocketTimeoutException;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -60,13 +61,15 @@ class EmailNotificationServiceTest {
     }
 
     @Test
-    void timeoutAfterSmtpSendStartedIsIndeterminate() {
+    void timeoutAfterSmtpSendStartedIsIndeterminateAndDoesNotExposeProviderDetails() {
         doThrow(new MailSendException("SMTP send timed out", new SocketTimeoutException("timed out")))
                 .when(mailSender).send(any(MimeMessage.class));
 
         EmailNotificationService.EmailDeliveryResult result = service.sendDetailed(request("user@example.test"));
 
         assertEquals(EmailNotificationService.EmailErrorKind.INDETERMINATE, result.kind());
+        assertEquals("MailSendException: mail delivery failed", result.reason());
+        assertFalse(result.reason().contains("SMTP send timed out"));
     }
 
     private NotificationRequest request(String recipient) {

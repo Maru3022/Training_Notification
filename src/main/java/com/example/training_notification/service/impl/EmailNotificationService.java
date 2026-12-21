@@ -107,8 +107,8 @@ public class EmailNotificationService implements NotificationSender {
     }
 
     private String safeMessage(Exception e) {
-        String message = e.getMessage() == null ? "external mail delivery failed" : e.getMessage();
-        return message.length() <= 1000 ? message : message.substring(0, 1000);
+        // Provider exceptions can contain recipient addresses, SMTP responses, or request metadata.
+        return "mail delivery failed";
     }
 
     public enum EmailErrorKind { TEMPORARY, PERMANENT, INDETERMINATE }
