@@ -1,6 +1,7 @@
 package com.example.training_notification.saga;
 
 import com.example.training_notification.dto.NotificationCommandEvent;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,15 +34,15 @@ public class NotificationDltListener {
         }
         NotificationCommandEvent event;
         try {
-            event = objectMapper.readValue(payload, NotificationCommandEvent.class);
+            event = parseDltEvent(payload);
         } catch (java.io.IOException e) {
             log.error("Cannot parse DLT notification payload ({} bytes); original remains in DLT for diagnosis",
-                    payload == null ? 0 : payload.length, e);
+                    payload.length, e);
             acknowledgment.acknowledge();
             return;
         }
         if (event == null || event.getCorrelationId() == null || event.getCorrelationId().isBlank()) {
-            log.error("Discarding DLT notification with missing correlationId");
+            log.error("Discarding DLT notification with missing correlationId; payloadBytes={}", payload.length);
             acknowledgment.acknowledge();
             return;
         }
@@ -51,9 +52,35 @@ public class NotificationDltListener {
             return;
         }
         deliveryStateService.recordDltFailure(event, dltFailureReason(headers));
-        log.warn("Notification DLT outcome recorded correlationId={}",
-                event.getCorrelationId());
+        log.warn("Notification DLT outcome recorded correlationId={}", event.getCorrelationId());
         acknowledgment.acknowledge();
+    }
+
+    private NotificationCommandEvent parseDltEvent(byte[] payload) throws java.io.IOException {
+        JsonNode root = objectMapper.readTree(payload);
+        if (root != null && root.isTextual()) {
+            root = objectMapper.readTree(root.asText());
+        }
+        if (root == null || !root.isObject()) {
+            return null;
+        }
+        JsonNode data = root.has("data") && root.get("data").isObject() ? root.get("data") : root;
+        NotificationCommandEvent event = new NotificationCommandEvent();
+        event.setCorrelationId(firstText(data, "correlationId", "eventId", "correlation_id", "event_id"));
+        event.setUserId(firstText(data, "userId", "user_id"));
+        event.setEmail(firstText(data, "email", "userEmail", "user_email"));
+        event.setFirstName(firstText(data, "firstName", "fullName", "username", "name"));
+        return event;
+    }
+
+    private String firstText(JsonNode node, String... names) {
+        for (String name : names) {
+            JsonNode value = node.get(name);
+            if (value != null && !value.isNull() && !value.asText().isBlank()) {
+                return value.asText();
+            }
+        }
+        return null;
     }
 
     private String dltFailureReason(MessageHeaders headers) {
