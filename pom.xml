@@ -19,6 +19,8 @@
         <pitest.version>1.15.0</pitest.version>
         <lz4.version>1.11.4</lz4.version>
         <thymeleaf.version>3.1.7.RELEASE</thymeleaf.version>
+            <httpclient5.version>5.6.4</httpclient5.version>
+            <tomcat.version>11.0.29</tomcat.version>
     </properties>
 
     <dependencyManagement>
