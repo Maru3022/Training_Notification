@@ -22,6 +22,7 @@
         <kafka-clients.version>3.9.2</kafka-clients.version>
         <tomcat.version>10.1.54</tomcat.version>
         <thymeleaf.version>3.1.4.RELEASE</thymeleaf.version>
+            <httpclient5.version>5.6.4</httpclient5.version>
     </properties>
 
     <dependencyManagement>
