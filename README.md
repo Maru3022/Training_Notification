@@ -69,7 +69,9 @@ flowchart LR
 
 | Метод | Endpoint | Назначение |
 |---|---|---|
-| POST | /api/v1/notifications/test-send | Опубликовать тестовое событие в Kafka для проверки цепочки уведомлений |
+| POST | `/api/v1/notifications/test-send` | Опубликовать тестовое событие в Kafka для проверки цепочки уведомлений |
+
+> **Важно:** этот endpoint объявлен в контроллере с профилем `dev` и доступен только при активном `SPRING_PROFILES_ACTIVE=dev`. Для него также нужно задать `notification.test-recipient.email`. Это тестовый endpoint, а не публичный production API.
 
 ### Kafka topics
 
