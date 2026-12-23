@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, tech/temporal, feat/notification-flyway-lifecycle, fix/notification-idempotent-send]
   push:
-    branches: [main]
+    branches: [main, fix/full-compose-notification-event-compat]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
