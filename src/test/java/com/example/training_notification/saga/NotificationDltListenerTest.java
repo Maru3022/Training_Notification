@@ -11,14 +11,17 @@ import static org.mockito.Mockito.*;
 class NotificationDltListenerTest {
 
     @Test
-    void dltRecordIsRecordedAndAcknowledged() throws Exception {
+    void dltRecordIsRecordedAndAcknowledgedWhenJsonSerializerWrappedTheOriginalValue() throws Exception {
         NotificationDeliveryStateService state = mock(NotificationDeliveryStateService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
+        ObjectMapper objectMapper = new ObjectMapper();
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-dlt", "user-1", "user@example.test", "User");
-        byte[] payload = new ObjectMapper().writeValueAsBytes(event);
+        String originalJson = objectMapper.writeValueAsString(event);
+        byte[] jsonSerializerPayload = objectMapper.writeValueAsBytes(originalJson);
+        NotificationCommandPayloadParser parser = new NotificationCommandPayloadParser(objectMapper);
 
-        new NotificationDltListener(state, new ObjectMapper()).onDlt(payload, ack);
+        new NotificationDltListener(state, parser).onDlt(jsonSerializerPayload, ack);
 
         verify(state).recordDltFailure(event,
                 "Kafka listener processing failed; inspect restricted DLT record for diagnostics");
@@ -29,8 +32,10 @@ class NotificationDltListenerTest {
     void malformedDltRecordIsAcknowledgedWithoutRecursiveDltPublishing() {
         NotificationDeliveryStateService state = mock(NotificationDeliveryStateService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
+        NotificationCommandPayloadParser parser =
+                new NotificationCommandPayloadParser(new ObjectMapper());
 
-        new NotificationDltListener(state, new ObjectMapper()).onDlt(
+        new NotificationDltListener(state, parser).onDlt(
                 "{invalid".getBytes(java.nio.charset.StandardCharsets.UTF_8), ack);
 
         verify(state, never()).recordDltFailure(any(), any());
@@ -38,13 +43,15 @@ class NotificationDltListenerTest {
     }
 
     @Test
-    void replayRequestUsesOnlyCorrelationIdAndAcknowledges() {
+    void replayRequestUsesOnlyCorrelationIdAndAcknowledges() throws Exception {
         NotificationDeliveryStateService state = mock(NotificationDeliveryStateService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
         when(state.requeueFromDlt("correlation-dlt")).thenReturn(true);
+        NotificationCommandPayloadParser parser =
+                new NotificationCommandPayloadParser(new ObjectMapper());
 
-        new NotificationDltListener(state, new ObjectMapper()).replayFromDlt(
-                new NotificationCommandEvent("correlation-dlt", null, null, null), ack);
+        new NotificationDltListener(state, parser).replayFromDlt(
+                "{\"correlationId\":\"correlation-dlt\"}", ack);
 
         verify(state).requeueFromDlt("correlation-dlt");
         verify(ack).acknowledge();
@@ -55,8 +62,10 @@ class NotificationDltListenerTest {
         NotificationDeliveryStateService state = mock(NotificationDeliveryStateService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
         doThrow(new IllegalStateException("database unavailable")).when(state).recordDltFailure(any(), any());
+        NotificationCommandPayloadParser parser =
+                new NotificationCommandPayloadParser(new ObjectMapper());
 
-        assertThrows(IllegalStateException.class, () -> new NotificationDltListener(state, new ObjectMapper())
+        assertThrows(IllegalStateException.class, () -> new NotificationDltListener(state, parser)
                 .onDlt("{\"correlationId\":\"c-1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8), ack));
 
         verify(ack, never()).acknowledge();
