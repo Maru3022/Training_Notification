@@ -1,7 +1,6 @@
 package com.example.training_notification.saga;
 
 import com.example.training_notification.dto.NotificationCommandEvent;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -14,34 +13,24 @@ import org.springframework.stereotype.Service;
 public class NotificationDltListener {
 
     private final NotificationDeliveryStateService deliveryStateService;
-    private final ObjectMapper objectMapper;
+    private final NotificationCommandPayloadParser payloadParser;
 
     @KafkaListener(
             topics = "${fitflow.notification.dlt-topic:saga.notification.send.DLT}",
             groupId = "training-notification-dlt",
             containerFactory = "notificationDltListenerContainerFactory")
     public void onDlt(byte[] payload, Acknowledgment acknowledgment) {
-        if (payload == null) {
-            log.error("Discarding null DLT tombstone");
-            acknowledgment.acknowledge();
-            return;
-        }
         NotificationCommandEvent event;
         try {
-            event = objectMapper.readValue(payload, NotificationCommandEvent.class);
-        } catch (java.io.IOException e) {
-            log.error("Cannot parse DLT notification payload ({} bytes); original remains in DLT for diagnosis",
-                    payload.length);
-            acknowledgment.acknowledge();
-            return;
-        }
-        if (event == null || event.getCorrelationId() == null || event.getCorrelationId().isBlank()) {
-            log.error("Discarding DLT notification with missing correlationId");
+            event = payloadParser.parse(payload);
+        } catch (IllegalArgumentException e) {
+            log.error("Discarding unparseable DLT notification ({} bytes): {}",
+                    payload == null ? 0 : payload.length, e.getMessage());
             acknowledgment.acknowledge();
             return;
         }
         if (!isPersistable(event)) {
-            log.error("Cannot persist DLT notification with out-of-range fields; original remains in DLT");
+            log.error("Cannot persist DLT notification with out-of-range fields; original remains in DLT for diagnosis");
             acknowledgment.acknowledge();
             return;
         }
@@ -63,12 +52,8 @@ public class NotificationDltListener {
             topics = "${fitflow.notification.replay-topic:saga.notification.send.REPLAY}",
             groupId = "training-notification-dlt-replay",
             containerFactory = "notificationKafkaListenerContainerFactory")
-    public void replayFromDlt(NotificationCommandEvent event, Acknowledgment acknowledgment) {
-        if (event == null || event.getCorrelationId() == null || event.getCorrelationId().isBlank()) {
-            log.error("Rejecting DLT replay request with missing correlationId");
-            acknowledgment.acknowledge();
-            return;
-        }
+    public void replayFromDlt(String payload, Acknowledgment acknowledgment) {
+        NotificationCommandEvent event = payloadParser.parse(payload);
         boolean requeued = deliveryStateService.requeueFromDlt(event.getCorrelationId());
         if (requeued) {
             log.info("Queued DLT notification for controlled replay correlationId={}", event.getCorrelationId());
