@@ -24,7 +24,7 @@ public class TrainingListener {
             containerFactory = "trainingEventKafkaListenerContainerFactory"
     )
     public void listen(TrainingDTO trainingDTO) {
-        log.info("Received new message from topic [training-events]: {}", trainingDTO);
+        log.debug("Received training event");
 
         notificationService.processAndSendNotification(trainingDTO);
         String destination = trainingDTO.telegramTag();

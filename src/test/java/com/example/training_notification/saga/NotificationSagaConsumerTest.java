@@ -4,6 +4,7 @@ import com.example.training_notification.dto.NotificationCommandEvent;
 import com.example.training_notification.entity.NotificationLog;
 import com.example.training_notification.repository.NotificationLogRepository;
 import com.example.training_notification.service.impl.EmailNotificationService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,7 +16,7 @@ import org.springframework.kafka.support.Acknowledgment;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -33,15 +34,18 @@ class NotificationSagaConsumerTest {
     private Acknowledgment acknowledgment;
 
     private NotificationSagaConsumer consumer;
+    private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
+        objectMapper = new ObjectMapper();
+        NotificationCommandPayloadParser parser = new NotificationCommandPayloadParser(objectMapper);
         consumer = new NotificationSagaConsumer(
-                notificationLogRepository, emailNotificationService, deliveryStateService);
+                notificationLogRepository, emailNotificationService, deliveryStateService, parser);
     }
 
     @Test
-    void persistsRecoveryPayloadBeforeSending() {
+    void persistsRecoveryPayloadBeforeSending() throws Exception {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-1", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog claimed = new NotificationLog();
@@ -53,7 +57,7 @@ class NotificationSagaConsumerTest {
         when(emailNotificationService.sendDetailed(any()))
                 .thenReturn(EmailNotificationService.EmailDeliveryResult.success());
 
-        consumer.handleSendNotification(event, acknowledgment);
+        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
 
         verify(deliveryStateService).reserve(argThat(reservation ->
                 "user@example.test".equals(reservation.getEmail())
@@ -66,7 +70,7 @@ class NotificationSagaConsumerTest {
     }
 
     @Test
-    void duplicateDeliveryDoesNotSendEmailAgain() {
+    void duplicateDeliveryDoesNotSendEmailAgain() throws Exception {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-duplicate", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog existing = new NotificationLog();
@@ -77,27 +81,26 @@ class NotificationSagaConsumerTest {
         when(deliveryStateService.findByCorrelationId("correlation-duplicate"))
                 .thenReturn(Optional.of(existing));
 
-        consumer.handleSendNotification(event, acknowledgment);
+        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
 
         verify(emailNotificationService, never()).sendDetailed(any());
-        verify(deliveryStateService, never()).recordOutcome(any(), any(EmailNotificationService.EmailDeliveryResult.class));
+        verify(deliveryStateService, never()).recordOutcome(any(),
+                any(EmailNotificationService.EmailDeliveryResult.class));
         verify(acknowledgment).acknowledge();
     }
 
     @Test
-    void missingCorrelationIdIsAcknowledgedWithoutSideEffects() {
-        NotificationCommandEvent event = new NotificationCommandEvent(
-                null, UUID.randomUUID().toString(), "user@example.test", "User");
+    void malformedEventIsNotSilentlyAcknowledged() {
+        String payload = "{\"userId\":\"user-1\",\"email\":\"user@example.test\"}";
 
-        consumer.handleSendNotification(event, acknowledgment);
+        assertThrows(IllegalArgumentException.class,
+                () -> consumer.handleSendNotification(payload, acknowledgment));
 
-        verify(deliveryStateService, never()).reserve(any());
-        verify(emailNotificationService, never()).sendDetailed(any());
-        verify(acknowledgment).acknowledge();
+        verifyNoInteractions(deliveryStateService, emailNotificationService, acknowledgment);
     }
 
     @Test
-    void retryableAttemptIsPersistedAndOriginalKafkaRecordAcknowledged() {
+    void retryableAttemptIsPersistedAndOriginalKafkaRecordAcknowledged() throws Exception {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-retry", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog claimed = new NotificationLog();
@@ -111,7 +114,7 @@ class NotificationSagaConsumerTest {
                         EmailNotificationService.EmailErrorKind.TEMPORARY, "SMTP connection refused");
         when(emailNotificationService.sendDetailed(any())).thenReturn(temporaryFailure);
 
-        consumer.handleSendNotification(event, acknowledgment);
+        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
 
         verify(deliveryStateService).recordOutcome("correlation-retry", temporaryFailure);
         verify(acknowledgment).acknowledge();

@@ -25,18 +25,15 @@ public class NotificationSagaConsumer {
     private final NotificationLogRepository notificationLogRepository;
     private final EmailNotificationService emailNotificationService;
     private final NotificationDeliveryStateService deliveryStateService;
+    private final NotificationCommandPayloadParser payloadParser;
 
-    @KafkaListener(topics = "saga.notification.send", containerFactory = "notificationKafkaListenerContainerFactory", groupId = "training-notification-saga")
-    public void handleSendNotification(NotificationCommandEvent event, Acknowledgment ack) {
+    @KafkaListener(topics = "saga.notification.send", containerFactory = "notificationKafkaListenerContainerFactory",
+            groupId = "training-notification-saga")
+    public void handleSendNotification(String payload, Acknowledgment ack) {
+        NotificationCommandEvent event = payloadParser.parse(payload);
         String correlationId = event.getCorrelationId();
         String userId = event.getUserId();
         log.info("Received saga.notification.send for correlationId={} userId={}", correlationId, userId);
-
-        if (correlationId == null || correlationId.isBlank()) {
-            ack.acknowledge();
-            log.warn("Rejected saga notification with missing correlationId");
-            return;
-        }
 
         NotificationLog logEntry = new NotificationLog();
         logEntry.setCorrelationId(correlationId);
@@ -76,7 +73,8 @@ public class NotificationSagaConsumer {
         log.info("Processed saga.notification.send correlationId={} userId={}", correlationId, userId);
     }
 
-    @KafkaListener(topics = "saga.notification.compensate", containerFactory = "compensationKafkaListenerContainerFactory", groupId = "training-notification-saga")
+    @KafkaListener(topics = "saga.notification.compensate", containerFactory = "compensationKafkaListenerContainerFactory",
+            groupId = "training-notification-saga")
     @Transactional
     public void handleCompensation(CompensationEvent event, Acknowledgment ack) {
         String correlationId = event.getCorrelationId();
