@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -107,7 +108,7 @@ class NotificationCommandPayloadParserTest {
 
         assertTrue(error.getMessage().contains("userId"));
         assertTrue(error.getMessage().contains("email"));
-        assertTrue(!error.getMessage().contains("private-user"));
-        assertTrue(!error.getMessage().contains("private@example.test"));
+        assertFalse(error.getMessage().contains("private-user"));
+        assertFalse(error.getMessage().contains("private@example.test"));
     }
 }
