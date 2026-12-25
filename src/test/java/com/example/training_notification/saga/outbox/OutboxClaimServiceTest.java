@@ -7,9 +7,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,6 +53,32 @@ class OutboxClaimServiceTest {
         assertThat(event.getNextRetryAt()).isNull();
         assertThat(event.getClaimToken()).isNull();
         verify(repository).save(event);
+    }
+
+    @Test
+    void claimBatchReclaimsExpiredProcessingLeaseWithNewToken() {
+        OutboxEvent expired = processingEvent(1, 5);
+        expired.setLockedUntil(LocalDateTime.now().minusSeconds(1));
+        when(repository.claimBatch(any(LocalDateTime.class), eq(1))).thenReturn(List.of(expired));
+        when(repository.saveAll(anyList())).thenAnswer(call -> call.getArgument(0));
+
+        var claimed = service.claimBatch(1);
+
+        assertThat(claimed).hasSize(1);
+        assertThat(expired.getStatus()).isEqualTo(OutboxEvent.Status.PROCESSING);
+        assertThat(expired.getRetryCount()).isEqualTo(2);
+        assertThat(expired.getClaimToken()).isNotBlank().isNotEqualTo("claim-1");
+        assertThat(expired.getLockedUntil()).isAfter(LocalDateTime.now());
+        verify(repository).markExpiredProcessingAsDead(any(LocalDateTime.class));
+        verify(repository).claimBatch(any(LocalDateTime.class), eq(1));
+        verify(repository).saveAll(anyList());
+    }
+
+    @Test
+    void claimBatchRejectsNonPositiveBatchSize() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> service.claimBatch(0));
+        verifyNoInteractions(repository);
     }
 
     @Test
