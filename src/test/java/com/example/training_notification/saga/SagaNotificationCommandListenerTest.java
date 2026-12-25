@@ -149,12 +149,12 @@ class SagaNotificationCommandListenerTest {
         assertEquals(com.example.training_notification.dto.NotificationType.EMAIL, logEntry.getType());
         assertEquals(NotificationLog.NotificationStatus.PENDING, logEntry.getStatus());
         assertNull(logEntry.getErrorMessage());
-        verify(deliveryStateService).recordOutcome(
+        verify(deliveryStateService).recordLegacyOutcome(
                 command.getCommandId(), NotificationLog.NotificationStatus.SENT, null);
         var ordered = inOrder(deliveryStateService, emailNotificationService);
         ordered.verify(deliveryStateService).reserve(any());
         ordered.verify(emailNotificationService).sendSync(any());
-        ordered.verify(deliveryStateService).recordOutcome(
+        ordered.verify(deliveryStateService).recordLegacyOutcome(
                 command.getCommandId(), NotificationLog.NotificationStatus.SENT, null);
     }
 
@@ -175,7 +175,7 @@ class SagaNotificationCommandListenerTest {
         ArgumentCaptor<NotificationLog> logCaptor = ArgumentCaptor.forClass(NotificationLog.class);
         verify(deliveryStateService).reserve(logCaptor.capture());
         assertEquals(NotificationLog.NotificationStatus.PENDING, logCaptor.getValue().getStatus());
-        verify(deliveryStateService).recordOutcome(
+        verify(deliveryStateService).recordLegacyOutcome(
                 command.getCommandId(),
                 NotificationLog.NotificationStatus.UNKNOWN,
                 "SMTP outcome is unknown; automatic retry was not attempted");
@@ -204,7 +204,7 @@ class SagaNotificationCommandListenerTest {
         assertEquals("FAILED", response.getStatus());
         assertEquals("PENDING", response.getData().get("deliveryStatus"));
         verify(emailNotificationService, never()).sendSync(any());
-        verify(deliveryStateService, never()).recordOutcome(any(), any(), any());
+        verify(deliveryStateService, never()).recordLegacyOutcome(any(), any(), any());
     }
 
     @Test
@@ -226,7 +226,7 @@ class SagaNotificationCommandListenerTest {
 
         assertEquals("SUCCESS", savedResponse().getStatus());
         verify(emailNotificationService, never()).sendSync(any());
-        verify(deliveryStateService, never()).recordOutcome(any(), any(), any());
+        verify(deliveryStateService, never()).recordLegacyOutcome(any(), any(), any());
     }
 
     private SagaCommandEvent executeCommand(Map<String, Object> data) {
