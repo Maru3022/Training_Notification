@@ -121,12 +121,12 @@ public class SagaNotificationCommandListener {
 
         boolean sent = emailNotificationService.sendSync(request);
         if (sent) {
-            deliveryStateService.recordOutcome(
+            deliveryStateService.recordLegacyOutcome(
                     logEntry.getCorrelationId(), NotificationLog.NotificationStatus.SENT, null);
             publishResponse(event, "SUCCESS", null);
         } else {
             String reason = "SMTP outcome is unknown; automatic retry was not attempted";
-            deliveryStateService.recordOutcome(
+            deliveryStateService.recordLegacyOutcome(
                     logEntry.getCorrelationId(), NotificationLog.NotificationStatus.UNKNOWN, reason);
             publishResponse(event, "FAILED", Map.of(
                     "deliveryStatus", NotificationLog.NotificationStatus.UNKNOWN.name(),
