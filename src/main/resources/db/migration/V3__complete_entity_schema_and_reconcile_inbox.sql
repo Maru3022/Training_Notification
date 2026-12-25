@@ -15,22 +15,29 @@ CREATE TABLE IF NOT EXISTS outbox (
     processed_at TIMESTAMP
 );
 
+CREATE TEMP TABLE fitflow_expected_inbox_check (
+    operation VARCHAR(16) NOT NULL,
+    CONSTRAINT fitflow_expected_operation_check
+        CHECK (operation IN ('EXECUTE', 'COMPENSATE'))
+) ON COMMIT DROP;
+
 DO $$
+DECLARE
+    expected_constraint_definition TEXT;
+    actual_constraint_definition TEXT;
+    operation_check_count INTEGER;
+    operation_constraint_name TEXT;
+    request_hash_type TEXT;
 BEGIN
     IF EXISTS (
         SELECT 1
         FROM information_schema.columns
         WHERE table_schema = current_schema()
           AND table_name = 'notification_logs'
-          AND (
-              (column_name = 'email' AND data_type NOT IN ('character varying', 'character', 'text'))
-              OR (column_name IN ('type', 'status')
-                  AND data_type NOT IN ('character varying', 'character', 'text'))
-              OR (column_name = 'error_message'
-                  AND data_type NOT IN ('character varying', 'character', 'text'))
-          )
+          AND column_name IN ('email', 'type', 'status', 'error_message')
+          AND data_type NOT IN ('character varying', 'text')
     ) THEN
-        RAISE EXCEPTION 'notification_logs has a column type incompatible with V1';
+        RAISE EXCEPTION 'notification_logs has a column type incompatible with V1; fixed-width CHAR columns are not converted';
     END IF;
 
     IF EXISTS (
@@ -42,45 +49,78 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'notification_logs contains values outside the V1 column limits';
     END IF;
-END;
-$$;
 
-ALTER TABLE notification_logs
-    ALTER COLUMN email TYPE VARCHAR(512),
-    ALTER COLUMN type TYPE VARCHAR(50),
-    ALTER COLUMN status TYPE VARCHAR(50),
-    ALTER COLUMN error_message TYPE TEXT;
+    ALTER TABLE notification_logs
+        ALTER COLUMN email TYPE VARCHAR(512),
+        ALTER COLUMN type TYPE VARCHAR(50),
+        ALTER COLUMN status TYPE VARCHAR(50),
+        ALTER COLUMN error_message TYPE TEXT;
 
-DO $$
-BEGIN
+    SELECT data_type
+    INTO request_hash_type
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'saga_command_inbox'
+      AND column_name = 'request_hash';
+
+    IF request_hash_type IS NULL
+       OR request_hash_type NOT IN ('character varying', 'character') THEN
+        RAISE EXCEPTION 'saga_command_inbox.request_hash has an unsupported type';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'saga_command_inbox'
+          AND column_name = 'request_hash'
+          AND character_maximum_length <> 64
+    ) THEN
+        RAISE EXCEPTION 'saga_command_inbox.request_hash has an unsupported length';
+    END IF;
+
     IF EXISTS (
         SELECT 1
         FROM saga_command_inbox
-        WHERE char_length(request_hash) <> 64
+        WHERE request_hash !~ '^[0-9a-f]{64}$'
     ) THEN
-        RAISE EXCEPTION 'saga_command_inbox contains request hashes with a length other than 64';
+        RAISE EXCEPTION 'saga_command_inbox contains a request hash that is not 64 lowercase hexadecimal characters';
     END IF;
-END;
-$$;
 
-ALTER TABLE saga_command_inbox
-    ALTER COLUMN request_hash TYPE CHAR(64),
-    ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+    IF request_hash_type = 'character varying' THEN
+        ALTER TABLE saga_command_inbox
+            ALTER COLUMN request_hash TYPE CHAR(64);
+    END IF;
 
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conrelid = 'saga_command_inbox'::regclass
-          AND conname = 'saga_command_inbox_operation_check'
-    ) THEN
+    ALTER TABLE saga_command_inbox
+        ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+
+    SELECT pg_get_constraintdef(oid)
+    INTO expected_constraint_definition
+    FROM pg_constraint
+    WHERE conrelid = 'pg_temp.fitflow_expected_inbox_check'::regclass
+      AND conname = 'fitflow_expected_operation_check';
+
+    SELECT COUNT(*), MIN(pg_get_constraintdef(oid)), MIN(conname)
+    INTO operation_check_count, actual_constraint_definition, operation_constraint_name
+    FROM pg_constraint
+    WHERE conrelid = 'saga_command_inbox'::regclass
+      AND contype = 'c';
+
+    IF operation_check_count > 1
+       OR (operation_check_count = 1
+           AND actual_constraint_definition IS DISTINCT FROM expected_constraint_definition) THEN
+        RAISE EXCEPTION 'saga_command_inbox has an operation CHECK with an unsupported definition';
+    END IF;
+
+    IF operation_check_count = 0 THEN
+        operation_constraint_name := 'saga_command_inbox_operation_check';
         ALTER TABLE saga_command_inbox
             ADD CONSTRAINT saga_command_inbox_operation_check
             CHECK (operation IN ('EXECUTE', 'COMPENSATE')) NOT VALID;
     END IF;
+
+    EXECUTE format('ALTER TABLE saga_command_inbox VALIDATE CONSTRAINT %I',
+                   operation_constraint_name);
 END;
 $$;
-
-ALTER TABLE saga_command_inbox
-    VALIDATE CONSTRAINT saga_command_inbox_operation_check;
