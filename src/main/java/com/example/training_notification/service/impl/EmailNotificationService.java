@@ -22,7 +22,7 @@ import java.time.LocalDateTime;
 public class EmailNotificationService implements NotificationSender {
 
     private final JavaMailSender mailSender;
-    private final SpringTemplateEngine templateEngine;
+    private final TemplateEngine templateEngine;
 
     @Value("${spring.mail.username}")
     private String senderEmail;
