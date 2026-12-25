@@ -158,14 +158,19 @@ class NotificationDeliveryStateServiceTest {
 
     @Test
     void legacyOutcomePersistsWithoutCreatingNotificationResponseOutbox() {
-        NotificationLog pending = notification("legacy-correlation", NotificationLog.NotificationStatus.PENDING);
-        when(notificationLogRepository.findByCorrelationIdForUpdate("legacy-correlation"))
-                .thenReturn(Optional.of(pending));
+        NotificationLogRepository repository = mock(NotificationLogRepository.class);
+        OutboxEventRepository outbox = mock(OutboxEventRepository.class);
+        NotificationLog delivery = pendingDelivery();
+        delivery.setCorrelationId("legacy-correlation");
+        when(repository.findByCorrelationIdForUpdate("legacy-correlation"))
+                .thenReturn(Optional.of(delivery));
+        NotificationDeliveryStateService state =
+                new NotificationDeliveryStateService(repository, outbox, new ObjectMapper());
 
-        service.recordLegacyOutcome("legacy-correlation", NotificationLog.NotificationStatus.SENT, null);
+        state.recordLegacyOutcome("legacy-correlation", NotificationLog.NotificationStatus.SENT, null);
 
-        assertThat(pending.getStatus()).isEqualTo(NotificationLog.NotificationStatus.SENT);
-        verify(notificationLogRepository).save(pending);
-        verifyNoInteractions(outboxEventRepository);
+        assertEquals(NotificationLog.NotificationStatus.SENT, delivery.getStatus());
+        verify(repository).save(delivery);
+        verify(outbox, never()).save(any(OutboxEvent.class));
     }
 }
