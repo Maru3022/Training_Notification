@@ -66,6 +66,37 @@ public class NotificationDeliveryStateService {
         return Optional.of(notificationLogRepository.saveAndFlush(notification));
     }
 
+    /**
+     * Persists the outcome for the legacy saga.notification.command flow.
+     * That listener publishes its own saga.command.response message and retries
+     * response publication on redelivery, so this path intentionally does not
+     * create a saga.notification.response outbox row.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordLegacyOutcome(String correlationId, NotificationLog.NotificationStatus outcome,
+                                    String errorMessage) {
+        NotificationLog notification = notificationLogRepository.findByCorrelationIdForUpdate(correlationId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Notification reservation not found for correlationId=" + correlationId));
+
+        if (notification.getStatus() != NotificationLog.NotificationStatus.PENDING) {
+            if (notification.getStatus() == outcome) {
+                return;
+            }
+            throw new IllegalStateException("Cannot overwrite legacy notification outcome for correlationId="
+                    + correlationId + " status=" + notification.getStatus());
+        }
+
+        notification.setStatus(outcome);
+        notification.setErrorMessage(errorMessage);
+        notification.setLastAttemptAt(LocalDateTime.now());
+        notification.setNextAttemptAt(null);
+        if (outcome == NotificationLog.NotificationStatus.SENT) {
+            notification.setSentAt(LocalDateTime.now());
+        }
+        notificationLogRepository.save(notification);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordOutcome(String correlationId, EmailNotificationService.EmailDeliveryResult result) {
         NotificationLog notification = notificationLogRepository.findByCorrelationIdForUpdate(correlationId)
