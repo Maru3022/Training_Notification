@@ -59,7 +59,7 @@ public class NotificationKafkaConfig {
             ConsumerFactory<String, NotificationCommandEvent> consumerFactory, KafkaTemplate<String, Object> template) {
         ConcurrentKafkaListenerContainerFactory<String, NotificationCommandEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
-        factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL);
         factory.setCommonErrorHandler(new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template), new ExponentialBackOff(1000L, 2.0)));
         return factory;
     }
@@ -79,7 +79,7 @@ public class NotificationKafkaConfig {
             ConsumerFactory<String, CompensationEvent> consumerFactory, KafkaProperties kafkaProperties) {
         ConcurrentKafkaListenerContainerFactory<String, CompensationEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
-        factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL);
         factory.setCommonErrorHandler(new DefaultErrorHandler(new DeadLetterPublishingRecoverer(new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(kafkaProperties.buildProducerProperties()))), new ExponentialBackOff(1000L, 2.0)));
         return factory;
     }
