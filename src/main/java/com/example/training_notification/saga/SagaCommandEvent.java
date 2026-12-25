@@ -11,4 +11,7 @@ public class SagaCommandEvent {
     private String step;
     private String status;
     private Map<String, Object> data;
+    private String commandId;
+    private String operation;
+    private Integer eventVersion;
 }

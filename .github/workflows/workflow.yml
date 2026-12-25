@@ -50,6 +50,12 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
+      - name: Verify Docker engine for mandatory PostgreSQL inbox tests
+        run: |
+          docker version
+          docker info
+          test -S /var/run/docker.sock
+          grep -Fx 'api.version=1.40' src/test/resources/docker-java.properties
       - name: Verify application
         run: mvn -B -ntp clean verify
         env:
@@ -130,4 +136,3 @@ jobs:
           digest="$(printf '%s\n' "$push_output" | awk '/digest: sha256:/ {print $2}' | tail -1)"
           test -n "$digest"
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
-
