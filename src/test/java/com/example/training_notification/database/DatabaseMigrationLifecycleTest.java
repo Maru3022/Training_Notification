@@ -29,6 +29,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Testcontainers
 class DatabaseMigrationLifecycleTest {
 
+    @Test
+    void rejectsUnsafeSchemaNamesAndUnsupportedBaselineVersionsBeforeConnecting() {
+        String jdbcUrl = "jdbc:postgresql://localhost:5432/not-used";
+
+        assertThrows(IllegalArgumentException.class,
+                () -> LegacySchemaBaseline.baseline(jdbcUrl, "user", "password",
+                        "public; DROP TABLE users", 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> LegacySchemaBaseline.baseline(jdbcUrl, "user", "password",
+                        "public", 3));
+    }
+
+
     @Container
     private static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("postgres:16-alpine")
