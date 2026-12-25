@@ -26,7 +26,7 @@ public class NotificationDeliveryStateService {
         return notificationLogRepository.findByCorrelationId(correlationId);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.MANDATORY)
     public void recordOutcome(String correlationId, NotificationLog.NotificationStatus outcome,
                               String errorMessage) {
         NotificationLog notification = notificationLogRepository.findByCorrelationId(correlationId)
