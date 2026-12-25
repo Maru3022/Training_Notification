@@ -1,117 +1,113 @@
-# Training Notification Service
+<div align="center">
 
-Сервис уведомлений распределённой fitness-платформы. Слушает события о тренировках и регистрации пользователей в Kafka, резолвит получателя через PostgreSQL/Redis и доставляет уведомления по email (Gmail SMTP), а также опционально через Telegram и Firebase Push. Один из шагов оркестрируемой Saga при создании пользователя — реализован через Saga-step + Transactional Outbox.
+# 🔔 Training Notification Service
 
-![Java](https://img.shields.io/badge/Java-17-orange?logo=openjdk)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.13-brightgreen?logo=springboot)
-![Kafka](https://img.shields.io/badge/Apache%20Kafka-spring--kafka%203.3.14-black?logo=apachekafka)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Hibernate%20JPA-336791?logo=postgresql)
+**Доставка уведомлений FitFlow через email и подключаемые каналы.**
+
+[FitFlow overview](https://github.com/Maru3022/project-hub) · [GitHub Actions](https://github.com/Maru3022/Training_Notification/actions)
+
+![Java 17](https://img.shields.io/badge/Java-17-orange?logo=openjdk)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.13-6DB33F?logo=springboot)
+![Kafka](https://img.shields.io/badge/Kafka-3.9.x-231F20?logo=apachekafka)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-persistence-4169E1?logo=postgresql)
 ![Redis](https://img.shields.io/badge/Redis-cache-DC382D?logo=redis)
-![Docker](https://img.shields.io/badge/Docker-distroless-2496ED?logo=docker)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-Kustomize-326CE5?logo=kubernetes)
 
-## Что делает сервис
+</div>
 
-- Принимает события `training-events` и `training-topic` из Kafka и рассылает уведомления о статусе тренировки сразу по нескольким каналам (email, Telegram, Firebase Push), в зависимости от того, какие каналы сконфигурированы и есть ли у пользователя нужные контакты.
-- Участвует в Saga создания пользователя как шаг `NOTIFICATION`: слушает команды `saga-notification-command` / `saga.notification.send`, отправляет приветственное письмо и публикует ответ оркестратору через Outbox, а не напрямую в Kafka.
-- Гарантирует идемпотентность обработки: проверяет `correlationId` / пару `sagaId+step` в `NotificationLog` перед повторной отправкой, чтобы повторная доставка Kafka-сообщения не привела к дублю письма.
-- Кэширует резолвинг email пользователя через Redis (`UserLookupService`) и поддерживает локальную копию пользователей через consumer `user.created`.
-- Содержит REST-эндпоинт для ручной публикации тестового события в Kafka и шедулер еженедельных отчётов (в текущем виде использует фиксированные демоданные, а не реальную агрегацию активности пользователя — это заглушка, а не полноценная аналитика).
+---
 
-## Архитектура
+## 💡 Назначение
 
-```text
-                         +---------------------+
-                         |   Saga-Orchestrator  |
-                         +-----------+----------+
-                                     | saga-notification-command
-                                     | saga.notification.send / .compensate
-                                     v
-+----------------+     training-events/      +----------------------------+
-|  Trains-Service |--- training-topic ------->|  Training Notification    |
-+----------------+                            |  Service (8086)           |
-                                               |                            |
-                                               |  Listener -> Notification  |
-                                               |  Service -> Sender(s)      |
-                                               +----+-----------+----------+
-                                                    |           |
-                              UserLookupService     |           | NotificationLog
-                              (Redis cache) <--------+           +--> PostgreSQL
-                                     |
-                                     v
-                          Email (SMTP) / Telegram Bot API / Firebase Cloud Messaging
-                                     ^
-                                     | saga-notification-response (через Outbox)
-                                     |
-                         +-----------+----------+
-                         |   Saga-Orchestrator  |
-                         +----------------------+
+Notification Service принимает события платформы из Kafka, определяет адресата и отправляет сообщения по настроенным каналам. В регистрации пользователя сервис участвует как шаг **NOTIFICATION** распределённой Saga.
+
+Поддерживаемые каналы: email через SMTP; Telegram и Firebase Push подключаются опционально. Получатели и журнал доставки связаны с PostgreSQL, резолвинг пользователя кэшируется в Redis.
+
+## 🧭 Содержание
+
+- [Архитектура](#-архитектура)
+- [Что происходит при отправке](#-что-происходит-при-отправке)
+- [API и Kafka](#-api-и-kafka)
+- [Конфигурация](#-конфигурация)
+- [Локальный запуск](#-локальный-запуск)
+- [Эксплуатация и ограничения](#-эксплуатация-и-ограничения)
+- [Экосистема](#-экосистема-fitflow)
+
+## 🗺 Архитектура
+
+```mermaid
+flowchart LR
+    Trains[Trains Service] -->|training events| Kafka{{Kafka}}
+    Saga[Saga Orchestrator] -->|notification command| Kafka
+    Kafka --> Notification[Notification Service]
+    Notification --> UserCache[(Redis)]
+    Notification --> DB[(PostgreSQL)]
+    Notification --> SMTP[Email / SMTP]
+    Notification -. optional .-> Telegram[Telegram Bot API]
+    Notification -. optional .-> FCM[Firebase Cloud Messaging]
+    Notification -->|response via Outbox| Kafka
+    Kafka --> Saga
 ```
 
-## Архитектурные решения
+## ✉️ Что происходит при отправке
 
-### 1. Saga-шаг с Transactional Outbox вместо прямой публикации ответа
+1. Consumer получает событие или команду из Kafka.
+2. Сервис определяет пользователя и доступные контактные каналы.
+3. Перед отправкой проверяет журнал уведомлений и ключ идемпотентности.
+4. Результат обработки фиксируется в PostgreSQL.
+5. Ответ Saga сохраняется через **Transactional Outbox** и затем публикуется отдельным процессором.
 
-`SagaNotificationCommandListener` обрабатывает команды от оркестратора (`EXECUTE` / `ROLLBACK`), отправляет письмо синхронно через `EmailNotificationService`, а ответ оркестратору (`saga-notification-response`) не публикует в Kafka напрямую внутри обработчика — он сохраняет `OutboxEvent` в той же транзакции, что и запись `NotificationLog`. Фоновый `OutboxProcessor` (`@Scheduled(fixedDelay = 3000)`) забирает события со статусом `PENDING` и публикует их в Kafka, переводя в `SENT`/`FAILED`. Это убирает классическую проблему dual-write (запись в БД прошла, а сообщение в Kafka потерялось из-за сетевого сбоя) — публикация события становится частью той же ACID-транзакции, что и бизнес-изменение.
+### Надёжность обработки
 
-### 2. Идемпотентность на двух уровнях саги
+- **Идемпотентность:** повторная доставка команды с уже обработанным correlationId / парой sagaId + step не должна создавать дубликат уведомления.
+- **Outbox:** ответ оркестратору не отправляется прямой публикацией из бизнес-транзакции.
+- **Повторные попытки:** consumer-конфигурация использует exponential backoff и Dead Letter Topic (DLT) для сообщений, которые не удалось обработать.
 
-В репозитории одновременно есть два независимых пути обработки одной и той же предметной области:
-- `NotificationSagaConsumer` — реагирует на `saga.notification.send` / `saga.notification.compensate`, идемпотентность через `existsByCorrelationId`.
-- `SagaNotificationCommandListener` — реагирует на `saga-notification-command`, идемпотентность через `existsBySagaIdAndStep(sagaId, "NOTIFICATION")`.
+## 🔌 API и Kafka
 
-Оба пути пишут в одну таблицу `notification_logs`, оба перед отправкой письма проверяют, не обработана ли уже эта саг-транзакция, и при повторной доставке от Kafka (at-least-once delivery) просто подтверждают оффсет без повторной отправки письма.
+### REST
 
-### 3. Dead Letter Topic и экспоненциальный backoff на уровне consumer factory
-
-В `NotificationKafkaConfig` для слушателей `saga.notification.send` и `saga.notification.compensate` настроен `DefaultErrorHandler` с `DeadLetterPublishingRecoverer` и `ExponentialBackOff(1000ms, x2)`: сообщение, вызвавшее необработанное исключение, повторяется с растущим интервалом, а если ошибка не исчезает — уходит в DLT-топик вместо бесконечного блокирования партиции. Дополнительно продюсер настроен на `acks=all` + `enable.idempotence=true` + `max.in.flight.requests=5`, что исключает дублирование сообщений со стороны самого продюсера при ретраях.
-
-## API-эндпоинты
-
-| Метод | Путь | Контроллер | Описание |
-|---|---|---|---|
-| POST | `/api/v1/notifications/test-send` | `NotificationController` | Публикует `TrainingDTO` в топик `training-events` для ручного тестирования цепочки уведомлений |
-
-> Сервис в основном управляется событиями Kafka, а не REST — собственный публичный API минимален.
-
-### Ключевые Kafka-топики
-
-| Топик | Направление | Слушатель/источник |
+| Метод | Endpoint | Назначение |
 |---|---|---|
-| `training-events`, `training-topic` | consume | `TrainingListener`, `InteractionListener` |
-| `user.created` | consume | `UserSyncListener` |
-| `saga.notification.send` | consume | `NotificationSagaConsumer` |
-| `saga.notification.compensate` | consume | `NotificationSagaConsumer` |
-| `saga-notification-command` | consume | `SagaNotificationCommandListener` |
-| `saga-notification-response` | produce (через Outbox) | `SagaNotificationCommandListener` → `OutboxProcessor` |
+| POST | `/api/v1/notifications/test-send` | Опубликовать тестовое событие в Kafka для проверки цепочки уведомлений |
 
-## Технологический стек
+> **Важно:** этот endpoint объявлен в контроллере с профилем `dev` и доступен только при активном `SPRING_PROFILES_ACTIVE=dev`. Для него также нужно задать `notification.test-recipient.email`. Это тестовый endpoint, а не публичный production API.
 
-| Категория | Технологии |
+### Kafka topics
+
+| Topic | Направление | Назначение |
+|---|---|---|
+| training-events, training-topic | Consume | События тренировок |
+| user.created | Consume | Синхронизация локальных данных пользователя |
+| saga.notification.send | Consume | Команда Saga на отправку |
+| saga.notification.compensate | Consume | Компенсирующая команда |
+| saga-notification-command | Consume | Команда generic Saga flow |
+| saga-notification-response | Produce via Outbox | Ответ оркестратору |
+
+## 🧰 Технологический стек
+
+| Слой | Технологии |
 |---|---|
-| Язык / платформа | Java 17, Spring Boot 3.4.13 |
-| Данные | PostgreSQL (Spring Data JPA, Hikari), Redis (Spring Cache) |
-| Messaging | Apache Kafka 3.9.2, Spring Kafka 3.3.14, DLT + ExponentialBackOff |
-| Каналы доставки | Spring Mail (Gmail SMTP), Telegram Bot API (опционально), Firebase Admin SDK (опционально) |
-| Шаблонизация | Thymeleaf |
-| Тестирование | JUnit 5, Mockito, Testcontainers (PostgreSQL, Kafka) |
-| Качество кода | Checkstyle, JaCoCo, Pitest (мутационное тестирование) |
-| CI/CD | GitHub Actions: Checkstyle, Hadolint, тесты с Postgres/Redis-сервисами, Trivy (FS + image), SBOM/provenance, kubeconform, деплой в Kubernetes |
-| Контейнеризация | Docker (distroless `java17-debian12:nonroot`) |
-| Деплой | Kubernetes + Kustomize (`k8s/base`, `k8s/overlays/prod`), HPA, PDB, NetworkPolicy, readiness/liveness probes |
+| Runtime | Java 17, Spring Boot 3.4.13 |
+| Messaging | Apache Kafka, Spring Kafka, DLT, exponential backoff |
+| Data | PostgreSQL, Spring Data JPA, Redis |
+| Delivery | Spring Mail / SMTP; Telegram Bot API и Firebase Admin SDK — опционально |
+| Templates | Thymeleaf |
+| Reliability | Transactional Outbox, idempotency log |
+| Tests | JUnit 5, Mockito, Testcontainers |
+| Delivery | Docker, Kubernetes, Kustomize |
 
-## Локальный запуск
+## ⚙️ Конфигурация
 
-### Зависимости
+Сервис использует внешнюю конфигурацию. Задайте параметры инфраструктуры через переменные окружения; значения секретов храните в secret manager или GitHub Actions Secrets, а не в репозитории.
 
-JDK 17+, Maven Wrapper, PostgreSQL, Redis, Kafka.
+<details>
+<summary><strong>Основные переменные окружения</strong></summary>
 
-### Переменные окружения
-
-```bash
+```dotenv
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5433/notification_db
 SPRING_DATASOURCE_USERNAME=myuser
-SPRING_DATASOURCE_PASSWORD=secret
+SPRING_DATASOURCE_PASSWORD=
 SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 SPRING_DATA_REDIS_HOST=localhost
 SPRING_DATA_REDIS_PORT=6380
@@ -122,6 +118,16 @@ TELEGRAM_BOT_TOKEN=
 FIREBASE_ENABLED=false
 MANAGEMENT_SERVER_PORT=8081
 ```
+
+Пароли, SMTP app-password, bot token и Firebase credentials в README не публикуйте.
+
+</details>
+
+## ⚡ Локальный запуск
+
+### Требования
+
+JDK 17+, Maven Wrapper, PostgreSQL, Redis и Kafka. Для реальной отправки email дополнительно настройте SMTP; для необязательных каналов — соответствующие credentials.
 
 ### Сборка и тесты
 
@@ -135,11 +141,39 @@ MANAGEMENT_SERVER_PORT=8081
 ./mvnw spring-boot:run
 ```
 
-Сервис поднимется на `localhost:8086`, актуатор — на `localhost:8081` (`/actuator/health`, `/actuator/prometheus`).
+Ожидаемые локальные адреса по текущей документации:
 
-## Связанные репозитории
+| Компонент | Адрес |
+|---|---|
+| Notification API | http://localhost:8086 |
+| Actuator | http://localhost:8081/actuator/health |
+| Prometheus | http://localhost:8081/actuator/prometheus |
 
-- [Saga-Orchestrator](https://github.com/Maru3022/Saga-Orchestrator) — оркестратор саги создания пользователя, источник команд для этого сервиса
-- [Trains-Service](https://github.com/Maru3022/Trains-Service) — публикует события о тренировках в `training-events`/`training-topic`
-- [Training-Nutrition](https://github.com/Maru3022/Training-Nutrition) — сервис расчёта питания, соседний шаг той же платформы
-- [Eureka-server](https://github.com/Maru3022/Eureka-server) — service discovery для всей платформы
+## 🧭 Эксплуатация и ограничения
+
+<details>
+<summary><strong>Текущий weekly-report сценарий</strong></summary>
+
+В текущей реализации еженедельный отчёт использует фиксированные демонстрационные данные, а не полноценную агрегацию реальной пользовательской активности. Это следует учитывать при демонстрации функциональности.
+
+</details>
+
+Перед запуском проверьте доступность брокера, БД, Redis и настроенных провайдеров доставки. При расследовании ошибок сопоставляйте логи по correlationId и проверяйте DLT.
+
+## 🔗 Экосистема FitFlow
+
+| Репозиторий | Роль |
+|---|---|
+| [project-hub](https://github.com/Maru3022/project-hub) | Архитектура платформы |
+| [API_Gateway](https://github.com/Maru3022/API_Gateway) | Входной HTTP-шлюз |
+| [Eureka-server](https://github.com/Maru3022/Eureka-server) | Service discovery |
+| [Saga-Orchestrator](https://github.com/Maru3022/Saga-Orchestrator) | Управление Saga |
+| [Training-Servive](https://github.com/Maru3022/Training-Servive) | Тренировки и упражнения |
+| [Trains-Service](https://github.com/Maru3022/Trains-Service) | Спортивная статистика |
+| [Training-Nutrition](https://github.com/Maru3022/Training-Nutrition) | Питание |
+| [Recommendation-Service](https://github.com/Maru3022/Recommendation-Service) | Рекомендации |
+| [fitflow-local](https://github.com/Maru3022/fitflow-local) | Локальный runtime |
+
+---
+
+<p align="center"><sub>Notification Service · события → правила доставки → внешние каналы</sub></p>
