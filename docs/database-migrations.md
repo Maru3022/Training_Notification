@@ -4,12 +4,13 @@ The application uses Flyway migrations from `classpath:db/migration` and runs Hi
 
 ## Clean database
 
-For an empty PostgreSQL schema, normal application startup applies V1 through V4 in order:
+For an empty PostgreSQL schema, normal application startup applies V1 through V5 in order:
 
 1. V1 creates `notification_logs`.
 2. V2 creates `saga_command_inbox`.
 3. V3 creates the remaining mapped tables (`users` and `outbox`), normalizes legacy-compatible `notification_logs` column widths, and ensures the Inbox operation constraint and timestamp default exist.
 4. V4 independently verifies required keys, nullability, the actual operation-check expression, the notification correlation index, and required defaults/identity metadata.
+5. V5 adds notification delivery attempt, retry scheduling, and error-diagnostic columns plus pending/stale recovery lookup indexes.
 
 Subsequent startups validate Flyway history and do not reapply successful migrations. Do not use Hibernate `update` to create or alter application tables.
 
