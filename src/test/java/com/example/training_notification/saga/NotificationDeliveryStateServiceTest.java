@@ -155,4 +155,17 @@ class NotificationDeliveryStateServiceTest {
         delivery.setAttemptCount(0);
         return delivery;
     }
+
+    @Test
+    void legacyOutcomePersistsWithoutCreatingNotificationResponseOutbox() {
+        NotificationLog pending = notification("legacy-correlation", NotificationLog.NotificationStatus.PENDING);
+        when(notificationLogRepository.findByCorrelationIdForUpdate("legacy-correlation"))
+                .thenReturn(Optional.of(pending));
+
+        service.recordLegacyOutcome("legacy-correlation", NotificationLog.NotificationStatus.SENT, null);
+
+        assertThat(pending.getStatus()).isEqualTo(NotificationLog.NotificationStatus.SENT);
+        verify(notificationLogRepository).save(pending);
+        verifyNoInteractions(outboxEventRepository);
+    }
 }
