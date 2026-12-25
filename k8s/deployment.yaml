@@ -17,10 +17,21 @@ spec:
         app.kubernetes.io/part-of: training-platform
     spec:
       serviceAccountName: training-notification
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: training-notification
           image: your-registry/training-notification:latest
           imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
             - containerPort: 8080
           envFrom:
@@ -28,6 +39,13 @@ spec:
                 name: training-notification-config
             - secretRef:
                 name: training-notification-secrets
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djava.io.tmpdir=/tmp -Dserver.tomcat.basedir=/tmp/tomcat"
+            - name: SERVER_SHUTDOWN
+              value: graceful
+            - name: SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE
+              value: 45s
           resources:
             requests:
               memory: 256Mi
@@ -45,6 +63,16 @@ spec:
               path: /actuator/health/readiness
               port: 8080
             initialDelaySeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 
 ---
 apiVersion: v1
