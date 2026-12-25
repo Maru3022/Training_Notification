@@ -30,7 +30,7 @@ jobs:
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: maven
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
@@ -52,18 +52,57 @@ jobs:
 
   vulnerability-scan:
     name: Trivy filesystem scan
+    needs: analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Scan files and dependencies
-        run: docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:0.69.2 fs --scanners vuln,secret,misconfig --severity CRITICAL,HIGH --exit-code 1 --format sarif --output /repo/trivy-results.sarif /repo
+      - name: Set up Java and restore Maven cache
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Print Trivy findings without weakening the gate
+        shell: bash
+        run: |
+          cache="${RUNNER_TEMP}/trivy-cache"
+          mkdir -p "$cache"
+          docker run --rm \
+            --volume "${{ github.workspace }}:/repo" \
+            --volume "$cache:/root/.cache/" \
+            --volume "$HOME/.m2/repository:/root/.m2/repository:ro" \
+            aquasec/trivy:0.77.0 fs \
+              --timeout 10m \
+              --scanners vuln,secret,misconfig \
+              --severity CRITICAL,HIGH \
+              --exit-code 0 \
+              --format table /repo
+          docker run --rm \
+            --volume "${{ github.workspace }}:/repo" \
+            --volume "$cache:/root/.cache/" \
+            --volume "$HOME/.m2/repository:/root/.m2/repository:ro" \
+            aquasec/trivy:0.77.0 fs \
+              --timeout 10m \
+              --scanners vuln,secret,misconfig \
+              --severity CRITICAL,HIGH \
+              --exit-code 1 \
+              --format sarif \
+              --output /repo/trivy-results.sarif /repo
       - name: Upload Trivy SARIF
         if: always()
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy-results.sarif
+      - name: Archive Trivy SARIF for diagnosis
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-sarif-${{ github.run_id }}
+          path: trivy-results.sarif
+          if-no-files-found: warn
+          retention-days: 7
