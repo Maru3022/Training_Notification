@@ -113,6 +113,28 @@ class NotificationSagaConsumerTest {
     }
 
     @Test
+    void missingEmailIsRecordedAsFailedWithoutCallingEmailProvider() {
+        NotificationCommandEvent event = new NotificationCommandEvent(
+                "correlation-no-email", UUID.randomUUID().toString(), " ", "User");
+        doAnswer(invocation -> {
+            NotificationLog reservation = invocation.getArgument(0);
+            assertEquals(NotificationLog.NotificationStatus.PENDING, reservation.getStatus());
+            assertEquals(NotificationType.PUSH, reservation.getType());
+            return null;
+        }).when(deliveryStateService).reserve(any(NotificationLog.class));
+
+        consumer.handleSendNotification(event, acknowledgment);
+
+        verify(emailNotificationService, never()).sendSync(any());
+        verify(deliveryStateService).recordOutcome(
+                "correlation-no-email",
+                NotificationLog.NotificationStatus.FAILED,
+                "No email address was supplied");
+        verify(outboxEventRepository).save(any(OutboxEvent.class));
+        verify(acknowledgment).acknowledge();
+    }
+
+    @Test
     void missingCorrelationIdIsAcknowledgedWithoutSideEffects() {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 null, UUID.randomUUID().toString(), "user@example.test", "User");
