@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Profile("dev")
+@ConditionalOnProperty(name = "notification.test-endpoint.enabled", havingValue = "true")
 @RequestMapping("/api/v1/notifications")
 @RequiredArgsConstructor
 @Slf4j
@@ -37,9 +39,10 @@ public class NotificationController {
         kafkaTemplate.send("training-events", serverAddressed)
                 .whenComplete((result, ex) -> {
                     if (ex != null) {
-                        log.error("Kafka send failed for user {}: {}", trainingDTO.userId(), ex.getMessage(), ex);
+                        log.error("Kafka send failed for dev test notification: {}",
+                                ex.getClass().getSimpleName());
                     } else {
-                        log.info("Kafka message sent to topic training-events, offset={}",
+                        log.info("Kafka test notification published, offset={}",
                                 result.getRecordMetadata().offset());
                     }
                 });

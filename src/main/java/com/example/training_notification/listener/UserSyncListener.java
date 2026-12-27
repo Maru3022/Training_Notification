@@ -32,6 +32,6 @@ public class UserSyncListener {
         user.setUsername(event.getUsername());
         user.setFullName(event.getFullName());
         userRepository.save(user);
-        log.info("Synced user {} ({}) to local notification DB", userId, event.getEmail());
+        log.info("User profile synchronized to notification database");
     }
 }

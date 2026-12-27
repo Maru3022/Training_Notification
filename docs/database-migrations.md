@@ -23,7 +23,7 @@ Do not enable `spring.flyway.baseline-on-migrate`. Flyway must stop on a non-emp
    From the application repository, run the validator and baseline operation together:
 
    ```text
-   mvn -q compile -Dexec.mainClass=com.example.training_notification.database.LegacySchemaBaseline -Dexec.args=1 org.codehaus.mojo:exec-maven-plugin:3.5.0:java
+   mvn -q -Dexec.mainClass=com.example.training_notification.database.LegacySchemaBaseline -Dexec.args=1 org.codehaus.mojo:exec-maven-plugin:3.5.0:java
    ```
 
    Use `-Dexec.args=2` only when the legacy Inbox already exists and passes validation. A rejected schema leaves Flyway history untouched and receives no automatic repair. Do not follow a rejection by running the Flyway CLI `baseline` command manually.
