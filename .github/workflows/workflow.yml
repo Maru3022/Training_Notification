@@ -91,7 +91,7 @@ jobs:
         shell: bash
         run: |
           kubectl kustomize k8s/overlays/prod > rendered-k8s.yaml
-          ./kubeconform -strict -summary -ignore-missing-schemas rendered-k8s.yaml
+          ./kubeconform -strict -summary -ignore-missing-schemas --schema-location './k8s/schemas/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json' --schema-location default rendered-k8s.yaml
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
