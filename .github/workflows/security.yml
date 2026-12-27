@@ -32,7 +32,7 @@ jobs:
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: maven
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
@@ -86,11 +86,27 @@ jobs:
 
   vulnerability-scan:
     name: Trivy source, dependency, and configuration scan
+    needs: codeql
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Print vulnerability and misconfiguration findings
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo" \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/" \
+            aquasec/trivy:0.69.2 fs \
+              --scanners vuln,misconfig \
+              --severity CRITICAL,HIGH \
+              --exit-code 0 \
+              --format table /repo
       - name: Scan filesystem and report redacted findings
         shell: bash
         run: |
@@ -116,6 +132,32 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/trivy-results.json"
           exit "$status"
+      - name: Generate Trivy SARIF for vulnerabilities and misconfigurations
+        if: always()
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo" \
+            -v "$RUNNER_TEMP:/output" \
+            aquasec/trivy:0.69.2 fs \
+              --scanners vuln,misconfig \
+              --severity CRITICAL,HIGH \
+              --exit-code 0 \
+              --format sarif \
+              --output /output/trivy-results.sarif /repo
+      - name: Upload Trivy SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-results.sarif
+      - name: Archive Trivy SARIF for diagnosis
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-sarif-${{ github.run_id }}
+          path: ${{ runner.temp }}/trivy-results.sarif
+          if-no-files-found: warn
+          retention-days: 7
 
   image-scan:
     name: Built runtime image vulnerability scan
@@ -130,7 +172,7 @@ jobs:
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: maven
       - name: Build application artifact
         run: mvn -B -ntp -DskipTests package
