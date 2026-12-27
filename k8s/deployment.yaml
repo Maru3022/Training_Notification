@@ -2,7 +2,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: training-notification
-  namespace: training-notification
   labels:
     app.kubernetes.io/name: training-notification
     app.kubernetes.io/part-of: training-platform
@@ -19,35 +18,35 @@ spec:
     spec:
       serviceAccountName: training-notification
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: training-notification
-          image: ghcr.io/maru3022/training_notification:latest
-          imagePullPolicy: Always
+          image: your-registry/training-notification:latest
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
-            - name: http
-              containerPort: 8086
-            - name: management
-              containerPort: 8081
+            - containerPort: 8080
           envFrom:
             - configMapRef:
                 name: training-notification-config
             - secretRef:
                 name: training-notification-secrets
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djava.io.tmpdir=/tmp -Dserver.tomcat.basedir=/tmp/tomcat"
+            - name: SERVER_SHUTDOWN
+              value: graceful
+            - name: SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE
+              value: 45s
           resources:
             requests:
               memory: 256Mi
@@ -58,14 +57,19 @@ spec:
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8081
+              port: 8080
             initialDelaySeconds: 45
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8081
+              port: 8080
             initialDelaySeconds: 20
-
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
       volumes:
         - name: tmp
           emptyDir:
@@ -76,12 +80,11 @@ apiVersion: v1
 kind: Service
 metadata:
   name: training-notification
-  namespace: training-notification
 spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: training-notification
   ports:
-    - port: 80
-      targetPort: 8086
+    - port: 8080
+      targetPort: 8080
       protocol: TCP

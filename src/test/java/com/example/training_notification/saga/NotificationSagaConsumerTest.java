@@ -1,5 +1,6 @@
 package com.example.training_notification.saga;
 
+import com.example.training_notification.dto.CompensationEvent;
 import com.example.training_notification.dto.NotificationCommandEvent;
 import com.example.training_notification.entity.NotificationLog;
 import com.example.training_notification.repository.NotificationLogRepository;
@@ -16,7 +17,7 @@ import org.springframework.kafka.support.Acknowledgment;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -34,18 +35,15 @@ class NotificationSagaConsumerTest {
     private Acknowledgment acknowledgment;
 
     private NotificationSagaConsumer consumer;
-    private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
-        NotificationCommandPayloadParser parser = new NotificationCommandPayloadParser(objectMapper);
         consumer = new NotificationSagaConsumer(
-                notificationLogRepository, emailNotificationService, deliveryStateService, parser);
+                notificationLogRepository, emailNotificationService, deliveryStateService, new ObjectMapper());
     }
 
     @Test
-    void persistsRecoveryPayloadBeforeSending() throws Exception {
+    void persistsRecoveryPayloadBeforeSending() {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-1", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog claimed = new NotificationLog();
@@ -57,7 +55,7 @@ class NotificationSagaConsumerTest {
         when(emailNotificationService.sendDetailed(any()))
                 .thenReturn(EmailNotificationService.EmailDeliveryResult.success());
 
-        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
+        consumer.handleSendNotification(event, acknowledgment);
 
         verify(deliveryStateService).reserve(argThat(reservation ->
                 "user@example.test".equals(reservation.getEmail())
@@ -70,7 +68,7 @@ class NotificationSagaConsumerTest {
     }
 
     @Test
-    void duplicateDeliveryDoesNotSendEmailAgain() throws Exception {
+    void duplicateDeliveryDoesNotSendEmailAgain() {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-duplicate", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog existing = new NotificationLog();
@@ -81,26 +79,27 @@ class NotificationSagaConsumerTest {
         when(deliveryStateService.findByCorrelationId("correlation-duplicate"))
                 .thenReturn(Optional.of(existing));
 
-        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
+        consumer.handleSendNotification(event, acknowledgment);
 
         verify(emailNotificationService, never()).sendDetailed(any());
-        verify(deliveryStateService, never()).recordOutcome(any(),
-                any(EmailNotificationService.EmailDeliveryResult.class));
+        verify(deliveryStateService, never()).recordOutcome(any(), any(EmailNotificationService.EmailDeliveryResult.class));
         verify(acknowledgment).acknowledge();
     }
 
     @Test
-    void malformedEventIsNotSilentlyAcknowledged() {
-        String payload = "{\"userId\":\"user-1\",\"email\":\"user@example.test\"}";
+    void missingCorrelationIdIsAcknowledgedWithoutSideEffects() {
+        NotificationCommandEvent event = new NotificationCommandEvent(
+                null, UUID.randomUUID().toString(), "user@example.test", "User");
 
-        assertThrows(IllegalArgumentException.class,
-                () -> consumer.handleSendNotification(payload, acknowledgment));
+        consumer.handleSendNotification(event, acknowledgment);
 
-        verifyNoInteractions(deliveryStateService, emailNotificationService, acknowledgment);
+        verify(deliveryStateService, never()).reserve(any());
+        verify(emailNotificationService, never()).sendDetailed(any());
+        verify(acknowledgment).acknowledge();
     }
 
     @Test
-    void retryableAttemptIsPersistedAndOriginalKafkaRecordAcknowledged() throws Exception {
+    void retryableAttemptIsPersistedAndOriginalKafkaRecordAcknowledged() {
         NotificationCommandEvent event = new NotificationCommandEvent(
                 "correlation-retry", UUID.randomUUID().toString(), "user@example.test", "User");
         NotificationLog claimed = new NotificationLog();
@@ -114,9 +113,47 @@ class NotificationSagaConsumerTest {
                         EmailNotificationService.EmailErrorKind.TEMPORARY, "SMTP connection refused");
         when(emailNotificationService.sendDetailed(any())).thenReturn(temporaryFailure);
 
-        consumer.handleSendNotification(objectMapper.writeValueAsString(event), acknowledgment);
+        consumer.handleSendNotification(event, acknowledgment);
 
         verify(deliveryStateService).recordOutcome("correlation-retry", temporaryFailure);
         verify(acknowledgment).acknowledge();
+    }
+
+    @Test
+    void rawSagaJsonSupportsEventIdAndFullNameAliases() {
+        String payload = """
+                {
+                  "eventId": "saga-event-123",
+                  "userId": "9fa5556a-2e6f-4a48-986d-6f8de7c1f111",
+                  "email": "recipient@example.test",
+                  "fullName": "Saga User",
+                  "success": true
+                }
+                """;
+        NotificationLog claimed = new NotificationLog();
+        claimed.setCorrelationId("saga-event-123");
+        claimed.setEmail("recipient@example.test");
+        claimed.setMessage("Hello, Saga User!");
+        claimed.setType(com.example.training_notification.dto.NotificationType.EMAIL);
+        when(deliveryStateService.startAttempt(eq("saga-event-123"), any())).thenReturn(Optional.of(claimed));
+        when(emailNotificationService.sendDetailed(any()))
+                .thenReturn(EmailNotificationService.EmailDeliveryResult.success());
+
+        consumer.handleSendNotificationPayload(payload, acknowledgment);
+
+        verify(deliveryStateService).reserve(argThat(reservation ->
+                "saga-event-123".equals(reservation.getCorrelationId())
+                        && "recipient@example.test".equals(reservation.getEmail())
+                        && "Hello, Saga User!".equals(reservation.getMessage())));
+        verify(acknowledgment).acknowledge();
+    }
+
+    @Test
+    void malformedRawSagaJsonIsRetriedAndNotAcknowledged() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> consumer.handleSendNotificationPayload("{not-json", acknowledgment));
+
+        verifyNoInteractions(deliveryStateService, emailNotificationService);
+        verify(acknowledgment, never()).acknowledge();
     }
 }
