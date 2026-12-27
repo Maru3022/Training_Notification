@@ -5,6 +5,8 @@ import com.example.training_notification.dto.NotificationCommandEvent;
 import com.example.training_notification.entity.NotificationLog;
 import com.example.training_notification.repository.NotificationLogRepository;
 import com.example.training_notification.service.impl.EmailNotificationService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -25,8 +27,26 @@ public class NotificationSagaConsumer {
     private final NotificationLogRepository notificationLogRepository;
     private final EmailNotificationService emailNotificationService;
     private final NotificationDeliveryStateService deliveryStateService;
+    private final ObjectMapper objectMapper;
 
-    @KafkaListener(topics = "saga.notification.send", containerFactory = "notificationKafkaListenerContainerFactory", groupId = "training-notification-saga")
+    @KafkaListener(topics = "saga.notification.send", containerFactory = "notificationRawKafkaListenerContainerFactory", groupId = "training-notification-saga")
+    public void handleSendNotificationPayload(String payload, Acknowledgment ack) {
+        if (payload == null || payload.isBlank()) {
+            throw new IllegalArgumentException("Notification command payload is empty");
+        }
+        final NotificationCommandEvent event;
+        try {
+            event = objectMapper.readValue(payload, NotificationCommandEvent.class);
+        } catch (JsonProcessingException ex) {
+            log.warn("Rejected malformed saga.notification.send payload ({} characters)", payload.length());
+            throw new IllegalArgumentException("Malformed saga.notification.send payload", ex);
+        }
+        if (event == null) {
+            throw new IllegalArgumentException("Notification command payload resolved to null");
+        }
+        handleSendNotification(event, ack);
+    }
+
     public void handleSendNotification(NotificationCommandEvent event, Acknowledgment ack) {
         String correlationId = event.getCorrelationId();
         String userId = event.getUserId();
