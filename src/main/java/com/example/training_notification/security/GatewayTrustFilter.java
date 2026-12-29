@@ -26,21 +26,22 @@ public class GatewayTrustFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (!isHealthProbe(request) && !trusted(request.getHeader(SECRET_HEADER))) {
+        if (!isOperationalEndpoint(request) && !trusted(request.getHeader(SECRET_HEADER))) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
         chain.doFilter(request, response);
     }
 
-    private boolean isHealthProbe(HttpServletRequest request) {
+    private boolean isOperationalEndpoint(HttpServletRequest request) {
         if (!"GET".equalsIgnoreCase(request.getMethod())) {
             return false;
         }
         String path = request.getRequestURI();
         return "/actuator/health".equals(path)
                 || "/actuator/health/liveness".equals(path)
-                || "/actuator/health/readiness".equals(path);
+                || "/actuator/health/readiness".equals(path)
+                || "/actuator/prometheus".equals(path);
     }
 
     private boolean trusted(String supplied) {
