@@ -45,11 +45,12 @@ class GatewayTrustFilterTest {
     }
 
     @Test
-    void allowsOnlyMinimalGetHealthProbesWithoutSecret() throws Exception {
+    void allowsMinimalHealthAndPrometheusProbesWithoutSecret() throws Exception {
         for (String path : new String[]{
                 "/actuator/health",
                 "/actuator/health/liveness",
-                "/actuator/health/readiness"
+                "/actuator/health/readiness",
+                "/actuator/prometheus"
         }) {
             var request = new MockHttpServletRequest("GET", path);
             var response = new MockHttpServletResponse();
@@ -59,10 +60,10 @@ class GatewayTrustFilterTest {
     }
 
     @Test
-    void doesNotExemptNonGetHealthRequestsOrOtherActuatorEndpoints() throws Exception {
+    void doesNotExemptNonGetHealthRequestsOrMetricsEndpoint() throws Exception {
         for (var request : new MockHttpServletRequest[]{
                 new MockHttpServletRequest("POST", "/actuator/health"),
-                new MockHttpServletRequest("GET", "/actuator/prometheus")
+                new MockHttpServletRequest("GET", "/actuator/metrics")
         }) {
             var response = new MockHttpServletResponse();
             new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
