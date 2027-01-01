@@ -129,7 +129,7 @@ class DatabaseMigrationLifecycleTest {
         try (ConfigurableApplicationContext context = startApplication(schema)) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
-            assertEquals(List.of("2", "3", "4", "5"), appliedVersions(context.getBean(Flyway.class)));
+            assertEquals(List.of("2", "3", "4", "5", "6"), appliedVersions(context.getBean(Flyway.class)));
             assertEquals(List.of("2:BASELINE:true", "3:SQL:true", "4:SQL:true", "5:SQL:true", "6:SQL:true"),
                     migrationHistory(jdbc, schema));
             assertEquals(1, jdbc.queryForObject(
