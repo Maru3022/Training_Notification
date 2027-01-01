@@ -9,6 +9,15 @@ import java.util.List;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT o FROM OutboxEvent o WHERE o.status = :status ORDER BY o.createdAt ASC, o.id ASC")
-    List<OutboxEvent> findByStatusOrderByCreatedAt(@Param("status") OutboxEvent.Status status, org.springframework.data.domain.Pageable pageable);
+    @Query("""
+            SELECT o FROM OutboxEvent o
+            WHERE o.status = :status
+              AND (o.nextAttemptAt IS NULL OR o.nextAttemptAt <= :now)
+            ORDER BY o.createdAt ASC, o.id ASC
+            """)
+    List<OutboxEvent> findDuePending(
+            @Param("status") OutboxEvent.Status status,
+            @Param("now") java.time.LocalDateTime now,
+            org.springframework.data.domain.Pageable pageable);
 }
+

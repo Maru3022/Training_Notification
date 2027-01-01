@@ -30,7 +30,19 @@ public class OutboxEvent {
     private LocalDateTime createdAt;
     private LocalDateTime processedAt;
 
-    public enum Status { PENDING, SENT, FAILED }
+    @Column(name = "retry_count", nullable = false)
+    private int retryCount;
+
+    @Column(name = "max_retries", nullable = false)
+    private int maxRetries = 5;
+
+    @Column(name = "next_attempt_at")
+    private LocalDateTime nextAttemptAt;
+
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String errorMessage;
+
+    public enum Status { PENDING, SENT, FAILED, DEAD_LETTER }
 
     @PrePersist
     public void prePersist() {
