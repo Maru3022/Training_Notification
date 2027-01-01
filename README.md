@@ -157,3 +157,14 @@ SPRING_MAIL_PASSWORD=
 ---
 
 <sub>FitFlow Notification Service · Event-driven delivery · Transactional Outbox · Kafka</sub>
+
+
+## Текущая конфигурация сборки
+
+| Параметр | Версия в текущем `main` |
+|---|---|
+| Java | 17 |
+| Spring Boot | 4.0.10 |
+| Spring Cloud | 2025.1.5 |
+
+Источник истины для этих значений — `pom.xml` текущей ветки. Интеграционный runtime FitFlow может закреплять отдельный проверенный commit сервиса в `fitflow-local/runtime-manifest.json`; такой pin не меняет версию default branch этого репозитория.
