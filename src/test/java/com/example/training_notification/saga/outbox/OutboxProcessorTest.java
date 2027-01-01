@@ -16,6 +16,27 @@ import static org.mockito.Mockito.*;
 class OutboxProcessorTest {
 
     @Test
+    void successfulPublishMarksEventSentAndClearsRetryMetadata() {
+        OutboxEventRepository repository = mock(OutboxEventRepository.class);
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+        OutboxEvent event = event(2, 5);
+        event.setErrorMessage("previous temporary failure");
+        when(repository.findDuePending(eq(OutboxEvent.Status.PENDING), any(), any()))
+                .thenReturn(List.of(event));
+        when(kafka.send("saga.notification.response", "key-1", "payload"))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        new OutboxProcessor(repository, kafka).processOutbox();
+
+        assertEquals(OutboxEvent.Status.SENT, event.getStatus());
+        assertNull(event.getNextAttemptAt());
+        assertNull(event.getErrorMessage());
+        assertNotNull(event.getProcessedAt());
+        verify(repository).save(event);
+    }
+
+    @Test
     void transientKafkaFailureSchedulesBoundedRetry() {
         OutboxEventRepository repository = mock(OutboxEventRepository.class);
         @SuppressWarnings("unchecked")
