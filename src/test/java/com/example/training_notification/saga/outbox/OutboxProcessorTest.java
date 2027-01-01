@@ -1,6 +1,7 @@
 package com.example.training_notification.saga.outbox;
 
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 
@@ -51,10 +52,12 @@ class OutboxProcessorTest {
         assertEquals(OutboxEvent.Status.DEAD_LETTER, event.getStatus());
         assertNotNull(event.getProcessedAt());
         assertNull(event.getNextAttemptAt());
-        verify(kafka).send(argThat(record ->
-                "training.notification.outbox.DLT".equals(record.topic())
-                        && record.headers().lastHeader("outbox-event-id") != null
-                        && record.headers().lastHeader("original-topic") != null));
+        ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafka).send(captor.capture());
+        ProducerRecord<String, String> deadLetter = captor.getValue();
+        assertEquals("training.notification.outbox.DLT", deadLetter.topic());
+        assertNotNull(deadLetter.headers().lastHeader("outbox-event-id"));
+        assertNotNull(deadLetter.headers().lastHeader("original-topic"));
         verify(repository).save(event);
     }
 
